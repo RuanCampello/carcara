@@ -64,12 +64,43 @@ create table payout (
 );
 
 create table corporate_event (
-  id bigint generated always as identity primary key,
-  asset_id bigint not null references asset (id),
-  kind corporate_event_kind not null,
-  ex_date date not null,
-  numerator int not null check (numerator > 0),
-  denominator int not null check (denominator > 0),
-  unit_cost numeric(20, 8),
-  unique(asset_id, kind, ex_date),
+    id bigint generated always as identity primary key,
+    asset_id bigint not null references asset (id),
+    kind corporate_event_kind not null,
+    ex_date date not null,
+    numerator int not null check (numerator > 0),
+    denominator int not null check (denominator > 0),
+    unit_cost numeric(20, 8),
+    unique(asset_id, kind, ex_date),
 );
+
+create table class_target (
+    user_id bigint not null references users (id) on delete cascade,
+    class asset_class not null,
+    percent numeric(5, 2) not null check (percent between 0 and 100),
+    primary key (user_id, class),
+);
+
+create table import (
+    id bigint generated always as identity primary key,
+    user_id bigint not null references users (id) on delete cascade,
+    source text not null,
+    filename text not null,
+    imported_at timestampz not null default now(),
+);
+
+create table trade (
+    id bigint generated always as identity primary key,
+    user_id bigint not null references users (id) on delete cascade,
+    asset_id bigint not null references asset (id) deferrable initially deferred,
+    import_id bigint references import (id) on delete cascade,
+    side trade_side not null,
+    traded_on date not null,
+    quantity numeric(20, 8) not null check (quantity > 0),
+    price numeric(20, 8) not null check (price >= 0),
+    fees numeric(14, 2) not null default 0 check (fees >= 0),
+    fingerprint text,
+    unique (user_id, fingerprint)
+);
+
+
