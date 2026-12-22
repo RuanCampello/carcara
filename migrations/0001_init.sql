@@ -1,4 +1,4 @@
-create type asset_class as enum ('stock', 'etf', 'fii', 'fixed_post', 'fixed_pre', 'fixed_inflation', 'crypto');
+create type asset_class as enum ('stock', 'etf', 'fii', 'fund', 'bdr', 'fixed_post', 'fixed_pre', 'fixed_inflation', 'crypto');
 create type fixed_indexer as enum ('cdi', 'selic', 'ipca', 'none');
 create type trade_side as enum ('buy', 'sell');
 create type payout_kind as enum ('dividend', 'jcp', 'fii_income');
