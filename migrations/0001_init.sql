@@ -38,3 +38,38 @@ create table fixed_income (
     matures_on date not null,
     liquidity_days int,
 );
+
+create table quote (
+    asset_id bigint not null references asset (id) on delete cascade,
+    quoted_on date not null,
+    close numeric(20, 8) not null,
+    primary key (asset_id, quoted_on),
+);
+
+create table index_point(
+    code text not null,
+    point_on date not null,
+    value numeric(20, 8) not null,
+    primary key (code, point_on),
+);
+
+create table payout (
+    id bigint generated always as identity primary key,
+    asset_id bigint not null references asset (id),
+    kind payout_kind not null,
+    record_date date not null,
+    pay_date date,
+    per_unit numeric(20, 8) not null,
+    unique (asset_id, kind, record_date, per_unit)
+);
+
+create table corporate_event (
+  id bigint generated always as identity primary key,
+  asset_id bigint not null references asset (id),
+  kind corporate_event_kind not null,
+  ex_date date not null,
+  numerator int not null check (numerator > 0),
+  denominator int not null check (denominator > 0),
+  unit_cost numeric(20, 8),
+  unique(asset_id, kind, ex_date),
+);
