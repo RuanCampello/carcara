@@ -1,0 +1,111 @@
+:root {
+  --bg-app: #0f0e12;
+  --bg-card: #18171c;
+  --bg-raised: #26242c;
+  --bg-track: #2d2b34;
+  --surface-inverse: #ebe8f0;
+
+  --border-default: #2d2b34;
+  --border-strong: #46424f;
+
+  --text-primary: #ebe8f0;
+  --text-secondary: #aaa6b4;
+  --text-on-accent: #0f0e12;
+
+  --accent-base: #a276ff;
+  --accent-70: #795abb;
+  --accent-45: #574384;
+  --accent-20: #362c4e;
+
+  --classe-pos-fixado: #dedbe5;
+  --classe-prefixado: #aaa6b4;
+  --classe-inflacao: #7e7a89;
+  --classe-cripto: #4a4655;
+
+  --serie-cdi: #cfccd6;
+  --serie-ibov: #4a9bea;
+  --serie-idiv: #d6a021;
+  --serie-ifix: #22ad7e;
+  --serie-small: #ef8354;
+  --serie-ipca: #79d3dd;
+  --serie-sp500: #e58ac0;
+  --grafico-neutro: #8b8795;
+}
+
+:root[data-theme="vermelho"] {
+  --accent-base: #ff5449;
+  --accent-70: #ba423c;
+  --accent-45: #823331;
+  --accent-20: #4b2426;
+}
+
+@theme inline {
+  --background-color-app: var(--bg-app);
+  --background-color-card: var(--bg-card);
+  --background-color-raised: var(--bg-raised);
+  --background-color-track: var(--bg-track);
+  --background-color-inverse: var(--surface-inverse);
+
+  --border-color-default: var(--border-default);
+  --border-color-strong: var(--border-strong);
+
+  --text-color-primary: var(--text-primary);
+  --text-color-secondary: var(--text-secondary);
+  --text-color-on-accent: var(--text-on-accent);
+
+  --color-accent: var(--accent-base);
+  --color-accent-70: var(--accent-70);
+  --color-accent-45: var(--accent-45);
+  --color-accent-20: var(--accent-20);
+
+  --color-classe-pos-fixado: var(--classe-pos-fixado);
+  --color-classe-prefixado: var(--classe-prefixado);
+  --color-classe-inflacao: var(--classe-inflacao);
+  --color-classe-cripto: var(--classe-cripto);
+
+  --color-serie-cdi: var(--serie-cdi);
+  --color-serie-ibov: var(--serie-ibov);
+  --color-serie-idiv: var(--serie-idiv);
+  --color-serie-ifix: var(--serie-ifix);
+  --color-serie-small: var(--serie-small);
+  --color-serie-ipca: var(--serie-ipca);
+  --color-serie-sp500: var(--serie-sp500);
+  --color-grafico-neutro: var(--grafico-neutro);
+}
+
+@theme {
+  --font-sans: "Archivo Variable", sans-serif;
+
+  --radius-3: 3px;
+  --radius-6: 6px;
+  --radius-10: 10px;
+
+  --text-display: 52px;
+  --text-display--line-height: 56px;
+  --text-display--letter-spacing: -0.03em;
+  --text-display--font-weight: 800;
+
+  --text-titulo: 31px;
+  --text-titulo--line-height: 36px;
+  --text-titulo--letter-spacing: -0.025em;
+  --text-titulo--font-weight: 800;
+
+  --text-numero: 27px;
+  --text-numero--line-height: 32px;
+  --text-numero--letter-spacing: -0.025em;
+  --text-numero--font-weight: 800;
+
+  --text-secao: 17px;
+  --text-secao--line-height: 22px;
+  --text-secao--font-weight: 700;
+
+  --text-corpo: 15px;
+  --text-corpo--line-height: 21px;
+
+  --text-legenda: 13px;
+  --text-legenda--line-height: 18px;
+
+  --text-micro: 12px;
+  --text-micro--line-height: 15px;
+  --text-micro--font-weight: 500;
+}

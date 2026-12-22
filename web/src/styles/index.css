@@ -1,0 +1,9 @@
+@import "tailwindcss";
+@import "@fontsource-variable/archivo";
+@import "./tokens.css";
+
+@layer base {
+  body {
+    @apply bg-app font-sans text-corpo text-primary;
+  }
+}
