@@ -17,22 +17,22 @@
   --accent-45: #574384;
   --accent-20: #362c4e;
 
-  --classe-pos-fixado: #dedbe5;
-  --classe-prefixado: #aaa6b4;
-  --classe-inflacao: #7e7a89;
-  --classe-cripto: #4a4655;
+  --class-fixed-post: #dedbe5;
+  --class-fixed-pre: #aaa6b4;
+  --class-fixed-inflation: #7e7a89;
+  --class-crypto: #4a4655;
 
-  --serie-cdi: #cfccd6;
-  --serie-ibov: #4a9bea;
-  --serie-idiv: #d6a021;
-  --serie-ifix: #22ad7e;
-  --serie-small: #ef8354;
-  --serie-ipca: #79d3dd;
-  --serie-sp500: #e58ac0;
-  --grafico-neutro: #8b8795;
+  --series-cdi: #cfccd6;
+  --series-ibov: #4a9bea;
+  --series-idiv: #d6a021;
+  --series-ifix: #22ad7e;
+  --series-small: #ef8354;
+  --series-ipca: #79d3dd;
+  --series-sp500: #e58ac0;
+  --chart-neutral: #8b8795;
 }
 
-:root[data-theme="vermelho"] {
+:root[data-theme="red"] {
   --accent-base: #ff5449;
   --accent-70: #ba423c;
   --accent-45: #823331;
@@ -58,19 +58,19 @@
   --color-accent-45: var(--accent-45);
   --color-accent-20: var(--accent-20);
 
-  --color-classe-pos-fixado: var(--classe-pos-fixado);
-  --color-classe-prefixado: var(--classe-prefixado);
-  --color-classe-inflacao: var(--classe-inflacao);
-  --color-classe-cripto: var(--classe-cripto);
+  --color-class-fixed-post: var(--class-fixed-post);
+  --color-class-fixed-pre: var(--class-fixed-pre);
+  --color-class-fixed-inflation: var(--class-fixed-inflation);
+  --color-class-crypto: var(--class-crypto);
 
-  --color-serie-cdi: var(--serie-cdi);
-  --color-serie-ibov: var(--serie-ibov);
-  --color-serie-idiv: var(--serie-idiv);
-  --color-serie-ifix: var(--serie-ifix);
-  --color-serie-small: var(--serie-small);
-  --color-serie-ipca: var(--serie-ipca);
-  --color-serie-sp500: var(--serie-sp500);
-  --color-grafico-neutro: var(--grafico-neutro);
+  --color-series-cdi: var(--series-cdi);
+  --color-series-ibov: var(--series-ibov);
+  --color-series-idiv: var(--series-idiv);
+  --color-series-ifix: var(--series-ifix);
+  --color-series-small: var(--series-small);
+  --color-series-ipca: var(--series-ipca);
+  --color-series-sp500: var(--series-sp500);
+  --color-chart-neutral: var(--chart-neutral);
 }
 
 @theme {
@@ -85,25 +85,25 @@
   --text-display--letter-spacing: -0.03em;
   --text-display--font-weight: 800;
 
-  --text-titulo: 31px;
-  --text-titulo--line-height: 36px;
-  --text-titulo--letter-spacing: -0.025em;
-  --text-titulo--font-weight: 800;
+  --text-title: 31px;
+  --text-title--line-height: 36px;
+  --text-title--letter-spacing: -0.025em;
+  --text-title--font-weight: 800;
 
-  --text-numero: 27px;
-  --text-numero--line-height: 32px;
-  --text-numero--letter-spacing: -0.025em;
-  --text-numero--font-weight: 800;
+  --text-number: 27px;
+  --text-number--line-height: 32px;
+  --text-number--letter-spacing: -0.025em;
+  --text-number--font-weight: 800;
 
-  --text-secao: 17px;
-  --text-secao--line-height: 22px;
-  --text-secao--font-weight: 700;
+  --text-section: 17px;
+  --text-section--line-height: 22px;
+  --text-section--font-weight: 700;
 
-  --text-corpo: 15px;
-  --text-corpo--line-height: 21px;
+  --text-body: 15px;
+  --text-body--line-height: 21px;
 
-  --text-legenda: 13px;
-  --text-legenda--line-height: 18px;
+  --text-caption: 13px;
+  --text-caption--line-height: 18px;
 
   --text-micro: 12px;
   --text-micro--line-height: 15px;
