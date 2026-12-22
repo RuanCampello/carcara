@@ -103,4 +103,35 @@ create table trade (
     unique (user_id, fingerprint)
 );
 
+create table income (
+    id bigint generated always as identity primary key,
+    user_id bigint not null references users (id) on delete cascade,
+    asset_id bigint not null references asset (id) deferrable initially deferred,
+    import_id bigint references import (id) on delete cascade,
+    payout_id bigint references payout (id) on delete set null,
+    kind payout_kind not null,
+    paid_on date not null,
+    gross numeric(14, 2) not null check (gross > 0),
+    tax numeric(14, 2) not null default 0 check (tax between 0 and gross),
+    fingerprint text,
+    unique (user_id, fingerprint)
+);
 
+create table criterion (
+    id bigint generated always as identity primary key,
+    user_id bigint not null references users (id) on delete cascade,
+    label text not null,
+    position integer not null,
+    archived boolean not null default false
+);
+
+create table answer (
+    criterion_id bigint not null references criterion (id) on delete cascade,
+    asset_id bigint not null references asset (id) deferrable initially deferred,
+    answered_on date not null,
+    met boolean not null,
+    primary key (criterion_id, asset_id, answered_on)
+);
+
+create index trade_user_date on trade (user_id, trade_on);
+create index income_user_date on income (user_id, paid_on);
