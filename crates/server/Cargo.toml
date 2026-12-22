@@ -1,0 +1,14 @@
+[package]
+name = "carcara-server"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+carcara-importers = { path = "../importers" }
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+futures-util = "0.3.34"
+reqwest = "0.13.5"
+sqlx = { version = "0.9.1", features = ["postgres", "runtime-tokio", "migrate"] }
+tokio = { version = "1.55.0", features = ["fs", "macros", "rt-multi-thread", "time"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
