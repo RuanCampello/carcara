@@ -27,3 +27,14 @@ create table asset (
     name text not null,
     sector text,
 );
+
+create table fixed_income (
+    asset_id  bigint primary key references asset (id) on delete cascade,
+    product text not null,
+    issuer text not null,
+    indexer fixed_indexer not null,
+    index_percent numeric(7, 4) not null,
+    fixed_rate numeric(7, 4) not null,
+    matures_on date not null,
+    liquidity_days int,
+);
