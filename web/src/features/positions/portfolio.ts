@@ -66,6 +66,10 @@ const categories: {
   },
 ];
 
+export const classLabels = Object.fromEntries(
+  categories.flatMap(({ subclasses }) => subclasses.map(([assetClass, label]) => [assetClass, label])),
+) as Record<AssetClass, string>;
+
 export function buildPortfolio(holdings: Holding[]): Portfolio {
   const total = sum(holdings, ({ value }) => value);
 
