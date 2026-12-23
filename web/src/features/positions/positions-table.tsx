@@ -1,10 +1,12 @@
 import { CaretDownIcon } from "@phosphor-icons/react";
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Money } from "@/components/money";
 import type { Portfolio, Position } from "@/features/positions/portfolio";
+import { useSlidingRows } from "@/features/positions/use-sliding-rows";
 import { formatChange, formatQuantity, formatReais, formatShare } from "@/lib/format";
 
 export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
+  const table = useSlidingRows();
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const toggle = (id: string) =>
     setCollapsed((ids) => (ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id]));
@@ -18,9 +20,13 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
     position: largestShare(positions),
   };
 
+  // the borders are on the cells because a row does not take collapsed ones along when it moves
   return (
-    <div className="overflow-x-auto rounded-10 border border-default bg-card">
-      <table className="w-full min-w-240 table-fixed text-right whitespace-nowrap tabular-nums">
+    <div className="overflow-x-auto overflow-y-hidden rounded-10 border border-default bg-card">
+      <table
+        ref={table}
+        className="w-full min-w-240 table-fixed border-separate border-spacing-0 text-right whitespace-nowrap tabular-nums"
+      >
         <colgroup>
           <col />
           <col className="w-25" />
@@ -48,7 +54,10 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
           const open = !collapsed.includes(category.label);
           return (
             <tbody key={category.label}>
-              <tr className="relative h-13.5 border-t border-default bg-raised">
+              <tr
+                style={appearsAfter(0)}
+                className="relative h-13.5 *:border-t *:border-default bg-raised transition-colors hover:bg-track motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
+              >
                 <GroupName
                   open={open}
                   onToggle={() => toggle(category.label)}
@@ -67,7 +76,11 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
                   const open = !headed || !collapsed.includes(subclass.class);
                   return [
                     headed && (
-                      <tr key={subclass.class} className="relative h-11.5 border-t border-default">
+                      <tr
+                        key={subclass.class}
+                        style={appearsAfter(1)}
+                        className="relative h-11.5 *:border-t *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
+                      >
                         <GroupName
                           open={open}
                           onToggle={() => toggle(subclass.class)}
@@ -81,12 +94,13 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
                       </tr>
                     ),
                     open &&
-                      subclass.positions.map((position) => (
+                      subclass.positions.map((position, index) => (
                         <PositionRow
                           key={position.id}
                           position={position}
                           scale={largest.position}
                           colour={subclass.colour}
+                          order={index + 2}
                         />
                       )),
                   ];
@@ -95,7 +109,7 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
           );
         })}
         <tfoot>
-          <tr className="h-13 border-t border-strong">
+          <tr className="h-13 *:border-t *:border-strong">
             <th colSpan={4} className="pl-5 text-left">
               Total
             </th>
@@ -117,13 +131,18 @@ function PositionRow({
   position,
   scale,
   colour,
+  order,
 }: {
   position: Position;
   scale: number;
   colour: string;
+  order: number;
 }) {
   return (
-    <tr className="h-11 border-t border-default">
+    <tr
+      style={appearsAfter(order)}
+      className="h-11 *:border-t *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
+    >
       <th title={position.name} className="truncate pl-18 text-left font-normal">
         {position.label}
       </th>
@@ -210,11 +229,8 @@ function Figures({
       <td className="pl-3">
         <div className="h-2.5 rounded-3 bg-track">
           <div
-            style={{
-              width: `${scale > 0 ? (share / scale) * 100 : 0}%`,
-              animationDelay: `${level * 90}ms`,
-            }}
-            className={`h-full rounded-3 motion-safe:animate-grow ${colour}`}
+            style={{ width: `${scale > 0 ? (share / scale) * 100 : 0}%` }}
+            className={`h-full rounded-3 motion-safe:animate-grow motion-safe:[animation-delay:var(--delay)] motion-safe:transition-[width] motion-safe:duration-500 ${colour}`}
           />
         </div>
       </td>
@@ -224,6 +240,11 @@ function Figures({
       <td className="pr-5">{orDash(change, formatChange)}</td>
     </>
   );
+}
+
+/** each row follows the one above, up to a limit so that long groups do not keep anyone waiting */
+function appearsAfter(order: number): CSSProperties {
+  return { "--delay": `${Math.min(order, 12) * 30}ms` } as CSSProperties;
 }
 
 function largestShare(parts: { share: number }[]) {
