@@ -1,0 +1,27 @@
+import type { AssetClass, Product } from "@/features/positions/api";
+import { classLabels } from "@/features/positions/portfolio";
+
+/** what the search can be narrowed down to */
+export type AssetType = AssetClass | Product;
+
+export const products: Record<Product, { label: string; feminine: boolean }> = {
+  cdb: { label: "CDB", feminine: false },
+  lci: { label: "LCI", feminine: true },
+  lca: { label: "LCA", feminine: true },
+  debenture: { label: "Debênture", feminine: true },
+  cri: { label: "CRI", feminine: false },
+  cra: { label: "CRA", feminine: false },
+};
+
+export const typeMenu: { label: string; types: AssetType[] }[] = [
+  { label: "Bolsa", types: ["stock", "fii", "etf", "bdr", "fund"] },
+  { label: "Renda fixa", types: Object.keys(products) as Product[] },
+];
+
+export function isProduct(type: AssetType | null): type is Product {
+  return type !== null && type in products;
+}
+
+export function typeLabel(type: AssetType) {
+  return isProduct(type) ? products[type].label : classLabels[type];
+}

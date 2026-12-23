@@ -1,13 +1,29 @@
-import type { AssetClass } from "@/features/positions/api";
+import type { Asset, AssetClass, Product } from "@/features/positions/api";
 
-export type FoundAsset = {
-  id: number;
-  ticker: string | null;
-  name: string;
-  class: AssetClass;
+export type FoundAsset = Asset & {
   last_close: { price: string; on: string } | null;
   /** how many assets of this class match, including the ones left out */
   matches: number;
+};
+
+/** a registered CDB or alike that still has money in it */
+export type FixedIncome = {
+  asset: Asset;
+  matures_on: string;
+  /** what was put in and not redeemed yet, without what it earned */
+  invested: string;
+};
+
+export type NewFixedIncome = {
+  product: Product;
+  issuer: string;
+  yield: "cdi_percent" | "cdi_plus" | "ipca_plus" | "fixed";
+  rate: string;
+  matures_on: string;
+  /** null when it only pays at maturity */
+  liquidity_days: number | null;
+  applied_on: string;
+  amount: string;
 };
 
 export type NewTrade = {
@@ -30,15 +46,45 @@ export async function searchAssets(
   return response.json();
 }
 
-/** false when the API refuses the trade, such as a sale of more than is held */
-export async function createTrade(trade: NewTrade) {
-  const response = await fetch("/api/trades", {
-    method: "POST",
+export type Trade = Omit<NewTrade, "asset_id"> & { id: number; asset: Asset };
+
+export async function fetchTrades(signal: AbortSignal): Promise<Trade[]> {
+  const response = await fetch("/api/trades", { signal });
+  if (!response.ok) throw new Error(`GET /api/trades answered ${response.status}`);
+  return response.json();
+}
+
+export async function fetchFixedIncome(signal: AbortSignal): Promise<FixedIncome[]> {
+  const response = await fetch("/api/fixed-income", { signal });
+  if (!response.ok) throw new Error(`GET /api/fixed-income answered ${response.status}`);
+  return response.json();
+}
+
+export function createFixedIncome(fixedIncome: NewFixedIncome) {
+  return send("POST", "/api/fixed-income", fixedIncome);
+}
+
+export function createTrade(trade: NewTrade) {
+  return send("POST", "/api/trades", trade);
+}
+
+export function updateTrade(id: number, trade: NewTrade) {
+  return send("PUT", `/api/trades/${id}`, trade);
+}
+
+export function deleteTrade(id: number) {
+  return send("DELETE", `/api/trades/${id}`);
+}
+
+/** answers the status: 201 or 204 when done, 404 when the trade is gone, 422 when it is refused */
+async function send(method: string, path: string, body?: NewTrade | NewFixedIncome) {
+  const response = await fetch(path, {
+    method,
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(trade),
+    body: JSON.stringify(body),
   });
-  if (!response.ok && response.status !== 422) {
-    throw new Error(`POST /api/trades answered ${response.status}`);
+  if (![201, 204, 404, 422].includes(response.status)) {
+    throw new Error(`${method} ${path} answered ${response.status}`);
   }
-  return response.ok;
+  return response.status;
 }

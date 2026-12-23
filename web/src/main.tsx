@@ -5,6 +5,7 @@ import { RouterProvider } from "react-router/dom";
 import { AppLayout } from "./components/layout/app-layout";
 import { NewTransaction } from "./features/transactions/new-transaction";
 import * as positions from "./routes/positions";
+import * as transactions from "./routes/transactions";
 import "./styles/index.css";
 
 const router = createBrowserRouter([
@@ -13,6 +14,7 @@ const router = createBrowserRouter([
     HydrateFallback: () => null,
     children: [
       { path: "/positions", ...positions },
+      { path: "/transactions", ...transactions },
       { path: "*", element: <p className="text-secondary">Esta tela ainda não existe.</p> },
     ],
   },

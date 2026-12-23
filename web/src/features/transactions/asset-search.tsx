@@ -1,54 +1,78 @@
-import { MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
+import { MagnifyingGlassIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { AssetClass } from "@/features/positions/api";
+import type { AssetClass, Product } from "@/features/positions/api";
 import { classLabels } from "@/features/positions/portfolio";
-import { searchAssets, type FoundAsset } from "@/features/transactions/api";
-import { formatReais } from "@/lib/format";
+import { formatDate, formatReais } from "@/lib/format";
+import { searchAssets, type FixedIncome, type FoundAsset, type NewTrade } from "./api";
+import { isProduct, products, typeLabel, typeMenu, type AssetType } from "./types";
 
-type Results = { query: string; assetClass: AssetClass | null; found: FoundAsset[] | null };
+/** an asset that exists, or a product to register a new one of */
+export type Choice = { asset: Omit<FoundAsset, "matches"> } | { product: Product };
 
-export function AssetSearch({
-  asset,
-  onSelect,
-}: {
-  asset: FoundAsset | null;
-  onSelect: (asset: FoundAsset | null) => void;
-}) {
-  if (!asset) return <Search onSelect={onSelect} />;
+type Results = { query: string; type: AssetClass | null; found: FoundAsset[] | null };
+
+type Option = { id: string; content: ReactNode; choose: () => void };
+
+type Group = {
+  label?: string;
+  action?: { label: string; run: () => void };
+  options: Option[];
+};
+
+export function ChosenAsset({ choice, onClear }: { choice: Choice; onClear?: () => void }) {
+  const [title, detail] =
+    "product" in choice
+      ? [registerLabel(choice.product, "Nov")]
+      : choice.asset.ticker
+        ? [choice.asset.ticker, choice.asset.name]
+        : [choice.asset.name];
 
   return (
     <Box>
-      <strong className="font-semibold">{asset.ticker ?? asset.name}</strong>
-      <span className="min-w-0 flex-1 truncate text-secondary">{asset.ticker && asset.name}</span>
-      <ClearButton label="Trocar ativo" onClick={() => onSelect(null)} />
+      <strong className="truncate font-semibold">{title}</strong>
+      <span className="min-w-0 flex-1 truncate text-secondary">{detail}</span>
+      {onClear && <ClearButton label="Trocar ativo" onClick={onClear} />}
     </Box>
   );
 }
 
-function Search({ onSelect }: { onSelect: (asset: FoundAsset) => void }) {
+/** starts with the types to choose from, and becomes a search as soon as something is typed */
+export function AssetSearch({
+  type,
+  onTypeChange,
+  side,
+  registered,
+  onChoose,
+}: {
+  type: AssetType | null;
+  onTypeChange: (type: AssetType | null) => void;
+  side: NewTrade["side"];
+  /** undefined while it loads, null when it could not be loaded */
+  registered?: FixedIncome[] | null;
+  onChoose: (choice: Choice) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState("");
-  const [assetClass, setAssetClass] = useState<AssetClass | null>(null);
   const [results, setResults] = useState<Results | null>(null);
   const [active, setActive] = useState(0);
-  const [dismissed, setDismissed] = useState(false);
 
   const query = typed.trim();
-  const open = query !== "" && results !== null && !dismissed;
-  const found = results?.found ?? [];
-  const upToDate = results?.query === query && results.assetClass === assetClass;
+  const product = isProduct(type) ? type : null;
+  const assetClass = isProduct(type) ? null : type;
+  const searches = query !== "" && !product;
+  const upToDate = results?.query === query && results.type === assetClass;
 
   useEffect(() => input.current?.focus(), []);
 
   useEffect(() => {
-    if (query === "") {
+    if (!searches) {
       setResults(null);
       return;
     }
     const controller = new AbortController();
     const show = (found: FoundAsset[] | null) => {
       if (controller.signal.aborted) return;
-      setResults({ query, assetClass, found });
+      setResults({ query, type: assetClass, found });
       setActive(0);
     };
     const timer = setTimeout(() => {
@@ -58,46 +82,57 @@ function Search({ onSelect }: { onSelect: (asset: FoundAsset) => void }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, assetClass]);
+  }, [searches, query, assetClass]);
 
-  const filterBy = (assetClass: AssetClass | null) => {
-    setAssetClass(assetClass);
-    setDismissed(false);
+  const search = (text: string) => {
+    setTyped(text);
+    setActive(0);
+  };
+
+  const narrow = (type: AssetType | null, text = typed) => {
+    onTypeChange(type);
+    search(text);
     input.current?.focus();
   };
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Backspace" && typed === "") setAssetClass(null);
-    // enter would send the form, so it never leaves the search
-    if (event.key === "Enter") event.preventDefault();
-    if (!open) return;
+  const typeOption = (type: AssetType): Option => ({
+    id: type,
+    content: typeLabel(type),
+    choose: () => narrow(type, ""),
+  });
 
-    if (event.key === "Enter" && upToDate && found[active]) onSelect(found[active]);
-    if (event.key === "ArrowDown") setActive(Math.min(active + 1, found.length - 1));
+  const menu = query === "" && !type;
+  const groups: Group[] = menu
+    ? typeMenu.map(({ label, types }) => ({ label, options: types.map(typeOption) }))
+    : product
+      ? productGroups(product, side, registered ?? [], query, onChoose)
+      : [
+          ...(type ? [] : typeGroups(query, typeOption)),
+          ...foundGroups(results, narrow, onChoose),
+        ];
+  const options = groups.flatMap(({ options }) => options);
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Backspace" && typed === "") narrow(null);
+    if (event.key === "Enter" && (!searches || upToDate)) options[active]?.choose();
+    if (event.key === "ArrowDown") setActive(Math.min(active + 1, options.length - 1));
     if (event.key === "ArrowUp") setActive(Math.max(active - 1, 0));
-    if (event.key === "Escape") setDismissed(true);
-    if (["ArrowDown", "ArrowUp", "Escape"].includes(event.key)) event.preventDefault();
+    if (["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) event.preventDefault();
   };
 
+  const notice = searchNotice({ product, side, registered, query, results, empty: !options.length });
+
   return (
-    <div
-      className="relative"
-      onFocus={() => setDismissed(false)}
-      onBlur={({ currentTarget, relatedTarget }) => {
-        // switching to another window also blurs the input, but keeps it as the active element
-        const left = document.activeElement !== input.current;
-        setDismissed(left && !currentTarget.contains(relatedTarget));
-      }}
-    >
+    <div className="flex flex-col gap-1.5">
       <Box>
-        {assetClass && (
+        {type && (
           <button
             type="button"
-            aria-label={`Remover o filtro ${classLabels[assetClass]}`}
-            onClick={() => filterBy(null)}
-            className="flex cursor-pointer items-center gap-1.5 rounded-3 bg-inverse px-2 py-0.5 text-caption font-semibold text-on-accent"
+            aria-label={`Remover o filtro ${typeLabel(type)}`}
+            onClick={() => narrow(null)}
+            className="flex cursor-pointer items-center gap-1.5 rounded-3 bg-raised px-2 py-1 text-caption font-semibold"
           >
-            {classLabels[assetClass]}
+            {typeLabel(type)}
             <XIcon size={10} weight="bold" />
           </button>
         )}
@@ -105,18 +140,15 @@ function Search({ onSelect }: { onSelect: (asset: FoundAsset) => void }) {
           ref={input}
           id="asset"
           role="combobox"
-          aria-expanded={open}
+          aria-expanded={options.length > 0}
           aria-controls="asset-results"
           aria-autocomplete="list"
-          aria-activedescendant={open && found[active] ? `asset-${found[active].id}` : undefined}
+          aria-activedescendant={options[active] && `asset-${options[active].id}`}
           autoComplete="off"
           spellCheck={false}
-          placeholder="Busque por ticker ou nome"
+          placeholder={product ? "Emissor ou nome" : type ? "Ticker ou nome" : "Ticker, nome ou tipo"}
           value={typed}
-          onChange={(event) => {
-            setTyped(event.target.value);
-            setDismissed(false);
-          }}
+          onChange={(event) => search(event.target.value)}
           onKeyDown={onKeyDown}
           className="h-full min-w-0 flex-1 outline-none placeholder:text-secondary"
         />
@@ -124,89 +156,203 @@ function Search({ onSelect }: { onSelect: (asset: FoundAsset) => void }) {
           <ClearButton
             label="Limpar busca"
             onClick={() => {
-              setTyped("");
+              search("");
               input.current?.focus();
             }}
           />
         )}
       </Box>
-      {open && (
+      {(options.length > 0 || notice) && (
         <div
           id="asset-results"
           role="listbox"
-          aria-label="Ativos encontrados"
+          aria-label="Ativos e tipos"
           tabIndex={-1}
-          // keeps the focus in the input, so the list does not close before the click arrives
-          onPointerDown={(event) => event.preventDefault()}
+          // keeps the focus in the input
           onMouseDown={(event) => event.preventDefault()}
-          className="absolute inset-x-0 top-full z-10 mt-1 max-h-80 overflow-y-auto rounded-6 border border-strong bg-card p-2 shadow-2xl shadow-black/50"
+          data-menu={menu || undefined}
+          className="max-h-80 overflow-y-auto rounded-6 border border-strong bg-app p-2 data-menu:grid data-menu:grid-cols-2 data-menu:gap-1"
         >
-          {results.found === null && <Notice>Não foi possível buscar os ativos.</Notice>}
-          {results.found?.length === 0 && <Notice>Nenhum ativo encontrado.</Notice>}
-          {groupByClass(found).map(([group, assets]) => (
-            <div key={group} role="group" aria-label={classLabels[group]}>
-              <div className="flex justify-between px-3 pt-2.5 pb-1 text-micro text-secondary/80">
-                {results.assetClass ? countResults(assets) : classLabels[group]}
-                <button
-                  type="button"
-                  onClick={() => filterBy(results.assetClass ? null : group)}
-                  className="cursor-pointer text-accent hover:underline"
-                >
-                  {results.assetClass
-                    ? "Ver todos os tipos"
-                    : `Ver só ${classLabels[group]} (${assets[0].matches})`}
-                </button>
-              </div>
-              {assets.map((asset) => (
-                <Option
-                  key={asset.id}
-                  asset={asset}
-                  active={asset === found[active]}
-                  onPointerMove={() => setActive(found.indexOf(asset))}
-                  onClick={() => onSelect(asset)}
+          {groups.map(({ label, action, options: inGroup }, index) => (
+            <div key={label ?? index} role="group" aria-label={label}>
+              {label && (
+                <div className="flex justify-between px-3 pt-1.5 pb-1 text-micro text-secondary">
+                  {label}
+                  {action && (
+                    <button
+                      type="button"
+                      onClick={action.run}
+                      className="cursor-pointer text-accent hover:underline"
+                    >
+                      {action.label}
+                    </button>
+                  )}
+                </div>
+              )}
+              {inGroup.map((option) => (
+                <OptionRow
+                  key={option.id}
+                  option={option}
+                  active={option.id === options[active]?.id}
+                  onPointerMove={() => setActive(options.findIndex(({ id }) => id === option.id))}
                 />
               ))}
             </div>
           ))}
+          {notice && <p className="px-3 py-2.5 text-secondary">{notice}</p>}
         </div>
       )}
     </div>
   );
 }
 
-function Option({
-  asset,
+function productGroups(
+  product: Product,
+  side: NewTrade["side"],
+  registered: FixedIncome[],
+  query: string,
+  onChoose: (choice: Choice) => void,
+): Group[] {
+  const { label, feminine } = products[product];
+  const held = registered.filter(
+    (held) => held.asset.product === product && simplify(held.asset.name).includes(simplify(query)),
+  );
+
+  const register: Group = {
+    options: [
+      {
+        id: "new",
+        content: (
+          <span className="flex items-center gap-2.5 font-semibold text-accent">
+            <PlusIcon size={16} weight="bold" />
+            {registerLabel(product, "Cadastrar nov")}
+          </span>
+        ),
+        choose: () => onChoose({ product }),
+      },
+    ],
+  };
+  const existing: Group = {
+    label: `${feminine ? "Suas" : "Seus"} ${label}s`,
+    options: held.map(({ asset, matures_on, invested }) => ({
+      id: String(asset.id),
+      content: (
+        <>
+          <span className="min-w-0 flex-1 py-2">
+            <span className="block truncate">{asset.name}</span>
+            <span className="block text-caption text-secondary">
+              Vence em {formatDate(matures_on)}
+            </span>
+          </span>
+          <span className="text-caption text-secondary tabular-nums">
+            {formatReais(Number(invested))}
+          </span>
+        </>
+      ),
+      choose: () => onChoose({ asset: { ...asset, last_close: null } }),
+    })),
+  };
+
+  return [...(side === "buy" ? [register] : []), ...(held.length > 0 ? [existing] : [])];
+}
+
+function typeGroups(query: string, typeOption: (type: AssetType) => Option): Group[] {
+  // shorter ones are more likely the start of a ticker
+  if (query.length < 3) return [];
+  const types = typeMenu
+    .flatMap(({ types }) => types)
+    .filter((type) => simplify(typeLabel(type)).startsWith(simplify(query)));
+
+  return types.length > 0 ? [{ label: "Tipos", options: types.map(typeOption) }] : [];
+}
+
+function foundGroups(
+  results: Results | null,
+  narrow: (type: AssetType | null) => void,
+  onChoose: (choice: Choice) => void,
+): Group[] {
+  const groups = new Map<AssetClass, FoundAsset[]>();
+  for (const asset of results?.found ?? []) {
+    groups.set(asset.class, [...(groups.get(asset.class) ?? []), asset]);
+  }
+
+  return [...groups].map(([assetClass, assets]) => ({
+    label: results?.type ? countResults(assets) : classLabels[assetClass],
+    action: results?.type
+      ? { label: "Ver todos os tipos", run: () => narrow(null) }
+      : {
+          label: `Ver só ${classLabels[assetClass]} (${assets[0].matches})`,
+          run: () => narrow(assetClass),
+        },
+    options: assets.map((asset) => ({
+      id: String(asset.id),
+      content: (
+        <>
+          {asset.ticker && <strong className="w-20 shrink-0 font-semibold">{asset.ticker}</strong>}
+          <span className="min-w-0 flex-1 truncate text-secondary">{asset.name}</span>
+          {asset.last_close && (
+            <span className="text-caption text-secondary tabular-nums">
+              {formatReais(Number(asset.last_close.price))}
+            </span>
+          )}
+        </>
+      ),
+      choose: () => onChoose({ asset }),
+    })),
+  }));
+}
+
+function searchNotice({
+  product,
+  side,
+  registered,
+  query,
+  results,
+  empty,
+}: {
+  product: Product | null;
+  side: NewTrade["side"];
+  registered?: FixedIncome[] | null;
+  query: string;
+  results: Results | null;
+  empty: boolean;
+}) {
+  if (product && registered === null) return "Não foi possível carregar o que você já tem.";
+  if (product && registered && side === "sell" && empty) {
+    const { label, feminine } = products[product];
+    return query === ""
+      ? `Você não tem ${label} para resgatar.`
+      : `${feminine ? "Nenhuma" : "Nenhum"} ${label} com esse nome.`;
+  }
+  if (results?.found === null) return "Não foi possível buscar os ativos.";
+  return results && empty ? "Nenhum ativo encontrado." : null;
+}
+
+function OptionRow({
+  option,
   active,
   onPointerMove,
-  onClick,
 }: {
-  asset: FoundAsset;
+  option: Option;
   active: boolean;
   onPointerMove: () => void;
-  onClick: () => void;
 }) {
-  const option = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (active) option.current?.scrollIntoView({ block: "nearest" });
+    if (active) row.current?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
   return (
     <div
-      ref={option}
-      id={`asset-${asset.id}`}
+      ref={row}
+      id={`asset-${option.id}`}
       role="option"
       aria-selected={active}
       onPointerMove={onPointerMove}
-      onClick={onClick}
-      className="flex h-11 cursor-pointer items-center gap-3 rounded-6 px-3 aria-selected:bg-raised"
+      onClick={option.choose}
+      className="flex min-h-10 cursor-pointer items-center gap-3 rounded-6 px-3 aria-selected:bg-raised"
     >
-      {asset.ticker && <strong className="w-20 shrink-0 font-semibold">{asset.ticker}</strong>}
-      <span className="min-w-0 flex-1 truncate text-secondary">{asset.name}</span>
-      {asset.last_close && (
-        <span className="text-caption text-secondary tabular-nums">
-          {formatReais(Number(asset.last_close.price))}
-        </span>
-      )}
+      {option.content}
     </div>
   );
 }
@@ -233,14 +379,15 @@ function ClearButton({ label, onClick }: { label: string; onClick: () => void })
   );
 }
 
-function Notice({ children }: { children: ReactNode }) {
-  return <p className="px-3 py-2.5 text-secondary">{children}</p>;
+/** ends `start` with the gender of the product, as in "Novo CDB" and "Nova LCI" */
+function registerLabel(product: Product, start: string) {
+  const { label, feminine } = products[product];
+  return `${start}${feminine ? "a" : "o"} ${label}`;
 }
 
-function groupByClass(found: FoundAsset[]) {
-  const groups = new Map<AssetClass, FoundAsset[]>();
-  for (const asset of found) groups.set(asset.class, [...(groups.get(asset.class) ?? []), asset]);
-  return [...groups];
+/** ignores accents and capitals, so that "itau" finds "Itaú" */
+function simplify(text: string) {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
 function countResults(assets: FoundAsset[]) {

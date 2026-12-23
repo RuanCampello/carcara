@@ -29,3 +29,11 @@ export function formatShortDate(date: string) {
   const [, month, day] = date.split("-");
   return `${day}/${month}`;
 }
+
+const months = "jan fev mar abr mai jun jul ago set out nov dez".split(" ");
+
+/** turns "2026-12-09" into "9 dez 2026" */
+export function formatDate(date: string) {
+  const [year, month, day] = date.split("-");
+  return `${Number(day)} ${months[Number(month) - 1]} ${year}`;
+}
