@@ -6,9 +6,9 @@ import { YearPicker } from "@/components/year-picker";
 import { Accumulated } from "@/features/income/accumulated";
 import { fetchIncome } from "@/features/income/api";
 import { Calendar } from "@/features/income/calendar";
-import { byMonth, paidIn, sumNet, toPayment } from "@/features/income/income";
+import { byMonth, monthKey, paidIn, sumNet, toPayment } from "@/features/income/income";
 import { IncomeByMonth } from "@/features/income/income-by-month";
-import { ByAsset } from "@/features/income/by-asset";
+import { ByAsset, MonthByAsset } from "@/features/income/by-asset";
 import { fetchHoldings } from "@/features/positions/api";
 import { fetchTrades } from "@/features/transactions/api";
 import { localToday } from "@/features/transactions/fields";
@@ -34,6 +34,7 @@ export function Component() {
   const today = localToday();
   const [thisYear, thisMonth] = today.split("-").map(Number);
   const [shown, setShown] = useState(thisYear * 12 + thisMonth - 1);
+  const [pointed, setPointed] = useState<number | null>(null);
   const year = Math.floor(shown / 12);
   const month = shown % 12;
 
@@ -90,9 +91,19 @@ export function Component() {
             year={year}
             chosen={month}
             onChoose={(month) => setShown(year * 12 + month)}
+            onPoint={setPointed}
           />
           <div key={year} className="grid grid-cols-2 gap-4">
-            <Accumulated amounts={byMonth(payments, year)} currentMonth={monthsOver} />
+            <section className="flex min-h-84 flex-col gap-4 rounded-10 border border-default bg-card p-5">
+              {pointed === null ? (
+                <Accumulated amounts={byMonth(payments, year)} currentMonth={monthsOver} />
+              ) : (
+                <MonthByAsset
+                  month={pointed}
+                  payments={paidIn(payments, monthKey(year, pointed))}
+                />
+              )}
+            </section>
             <ByAsset payments={ofYear} />
           </div>
         </>

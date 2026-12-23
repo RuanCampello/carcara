@@ -1,5 +1,11 @@
+import { useState } from "react";
+import { ChartDot, ChartTooltip, Gridlines, TooltipRow } from "@/components/chart";
 import { Money } from "@/components/money";
-import { formatReais, months } from "@/lib/format";
+import { formatReais, formatRoundReais, monthNames, months } from "@/lib/format";
+import { nearestPoint } from "@/lib/pointer";
+import { depthOn, ticksFor } from "@/lib/ticks";
+
+const x = (month: number) => (month / 11) * 100;
 
 /** the income of a year adding up month by month, dashed where it is still to be paid */
 export function Accumulated({
@@ -10,47 +16,77 @@ export function Accumulated({
   /** how many months are over or running, 12 for a past year */
   currentMonth: number;
 }) {
+  const [hovered, setHovered] = useState<number | null>(null);
+
   let sum = 0;
-  const totals = [0, ...amounts.map((amount) => (sum += amount))];
-  const point = (index: number) => `${(index / 12) * 100},${100 - (sum > 0 ? (totals[index] / sum) * 100 : 0)}`;
+  const totals = amounts.map((amount) => (sum += amount));
+  const ticks = ticksFor(0, sum, 1);
+  const y = depthOn(ticks);
+  const latest = Math.max(currentMonth - 1, 0);
   const line = (from: number, to: number) =>
-    Array.from({ length: to - from + 1 }, (_, index) => point(from + index)).join(" ");
+    totals
+      .slice(from, to + 1)
+      .map((total, index) => `${x(from + index)},${y(total)}`)
+      .join(" ");
 
   return (
-    <section className="flex flex-col gap-4 rounded-10 border border-default bg-card p-5">
+    <>
       <h2 className="text-section">Proventos acumulados</h2>
       <p className="text-number tabular-nums">
         <Money>{formatReais(sum)}</Money>
       </p>
-      <div className="flex min-h-52 flex-1 flex-col">
-        <div className="relative flex-1">
-          <svg
-            aria-hidden
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            className="absolute inset-0 size-full overflow-visible border-b border-strong motion-safe:animate-unfold"
+      <div
+        className="relative mt-2 mb-6 ml-18 min-h-44 flex-1 cursor-crosshair"
+        onPointerMove={(event) => setHovered(nearestPoint(event, 12))}
+        onPointerLeave={() => setHovered(null)}
+      >
+        <Gridlines ticks={ticks}>{(tick) => <Money>{formatRoundReais(tick)}</Money>}</Gridlines>
+        <svg
+          aria-hidden
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="absolute inset-0 size-full overflow-visible motion-safe:animate-unfold"
+        >
+          <polygon points={`0,100 ${line(0, 11)} 100,100`} className="fill-accent-20 opacity-80" />
+          <polyline
+            points={line(0, latest)}
+            vectorEffect="non-scaling-stroke"
+            className="fill-none stroke-accent stroke-3 [stroke-linejoin:round]"
+          />
+          <polyline
+            points={line(latest, 11)}
+            vectorEffect="non-scaling-stroke"
+            className="fill-none stroke-accent stroke-2 [stroke-dasharray:5_5]"
+          />
+        </svg>
+        {months.map((name, month) => (
+          <span
+            key={name}
+            data-hovered={month === hovered || undefined}
+            style={{ left: `${x(month)}%` }}
+            className="absolute top-full -translate-x-1/2 pt-2 text-micro font-normal text-secondary data-hovered:text-primary"
           >
-            <polygon points={`0,100 ${line(0, 12)} 100,100`} className="fill-accent-20" />
-            <polyline
-              points={line(0, currentMonth)}
-              vectorEffect="non-scaling-stroke"
-              className="fill-none stroke-accent stroke-3 [stroke-linejoin:round]"
+            {name}
+          </span>
+        ))}
+        {hovered !== null && (
+          <>
+            <div
+              style={{ left: `${x(hovered)}%` }}
+              className="pointer-events-none absolute inset-y-0 border-l border-strong"
             />
-            {currentMonth < 12 && (
-              <polyline
-                points={line(currentMonth, 12)}
-                vectorEffect="non-scaling-stroke"
-                className="fill-none stroke-accent stroke-2 [stroke-dasharray:5_5]"
-              />
-            )}
-          </svg>
-        </div>
-        <p className="flex justify-between pt-1.5 text-micro font-normal text-secondary">
-          {[0, 5, 11].map((month) => (
-            <span key={month}>{months[month]}</span>
-          ))}
-        </p>
+            <ChartDot left={x(hovered)} top={y(totals[hovered])} colour="bg-accent" />
+            <ChartTooltip title={monthNames[hovered]} start={x(hovered)}>
+              <TooltipRow label="No mês">
+                <Money>{formatReais(amounts[hovered])}</Money>
+              </TooltipRow>
+              <TooltipRow label="Acumulado">
+                <Money>{formatReais(totals[hovered])}</Money>
+              </TooltipRow>
+            </ChartTooltip>
+          </>
+        )}
       </div>
-    </section>
+    </>
   );
 }

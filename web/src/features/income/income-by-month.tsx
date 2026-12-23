@@ -21,17 +21,24 @@ export function IncomeByMonth({
   year,
   chosen,
   onChoose,
+  onPoint,
   children,
 }: {
   payments: Payment[];
   year: number;
   chosen?: number;
   onChoose?: (month: number) => void;
+  onPoint?: (month: number | null) => void;
   /** what goes beside the title */
   children?: ReactNode;
 }) {
   const [month, setMonth] = useState<number | null>(null);
   const [kind, setKind] = useState<IncomeKind | null>(null);
+
+  const point = (month: number | null) => {
+    setMonth(month);
+    onPoint?.(month);
+  };
 
   const kinds = (Object.keys(kindNames) as IncomeKind[])
     .map((kind) => {
@@ -99,7 +106,7 @@ export function IncomeByMonth({
           </div>
           <ol
             key={year}
-            onPointerLeave={() => setMonth(null)}
+            onPointerLeave={() => point(null)}
             className="relative flex min-h-56 flex-1 pr-11 text-center text-micro font-normal tabular-nums"
           >
             {average !== null && (
@@ -122,9 +129,9 @@ export function IncomeByMonth({
                   aria-label={`${monthNames[index]}: ${formatReais(amount)}`}
                   aria-current={index === chosen || undefined}
                   data-dimmed={(month !== null && month !== index) || undefined}
-                  onPointerEnter={() => setMonth(index)}
-                  onFocus={() => setMonth(index)}
-                  onBlur={() => setMonth(null)}
+                  onPointerEnter={() => point(index)}
+                  onFocus={() => point(index)}
+                  onBlur={() => point(null)}
                   onClick={() => onChoose?.(index)}
                   data-clickable={onChoose !== undefined || undefined}
                   className="group/month flex size-full flex-col px-0.5 data-clickable:cursor-pointer"
