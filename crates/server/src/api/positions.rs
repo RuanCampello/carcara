@@ -1,7 +1,10 @@
-use super::{Api, Error, Result, assets::Asset, trades};
+use super::{
+    Api, Error, Result,
+    assets::{Asset, Close, QuotedAsset},
+    trades,
+};
 use axum::{Json, extract::State};
 use carcara_core::position::Position;
-use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -17,21 +20,6 @@ pub struct Holding {
     last_close: Option<Close>,
     value: Option<Decimal>,
     gain: Option<Decimal>,
-}
-
-#[derive(Clone, Copy, Serialize)]
-struct Close {
-    price: Decimal,
-    on: NaiveDate,
-}
-
-/// an asset with its last close, if it has any
-#[derive(sqlx::FromRow)]
-struct QuotedAsset {
-    #[sqlx(flatten)]
-    asset: Asset,
-    close: Option<Decimal>,
-    quoted_on: Option<NaiveDate>,
 }
 
 const DECIMALS: u32 = 8;
@@ -76,10 +64,7 @@ pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Holding>>> {
 impl Holding {
     fn new(position: Position, quoted: QuotedAsset) -> Self {
         let tidy = |value: Decimal| value.round_dp(DECIMALS).normalize();
-        let last_close = quoted
-            .close
-            .zip(quoted.quoted_on)
-            .map(|(price, on)| Close { price: tidy(price), on });
+        let last_close = quoted.last_close();
         let value = last_close.map(|close| close.price * position.quantity());
 
         Self {

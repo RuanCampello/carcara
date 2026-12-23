@@ -237,4 +237,42 @@ mod tests {
         assert_eq!(tickers, ["PETR4", "RECV3"]);
         assert_eq!(fetch(&router, "/api/assets?query=%25").await, json!([]));
     }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn groups_found_assets_by_class(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        sqlx::query(
+            "with added as (
+                insert into asset (class, ticker, name) values
+                    ('stock', 'PET 3', 'OLD'), ('stock', 'PETR3', 'PETROBRAS'),
+                    ('stock', 'PETR4', 'PETROBRAS'), ('stock', 'AUAU3', 'PETZ'),
+                    ('bdr', 'E1CO34', 'ECOPETROL')
+                returning id, ticker
+            )
+            insert into quote
+            select id, case ticker when 'PET 3' then '2001-01-02' else current_date end, 6.5
+            from added",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let summary = |found: Value| -> Vec<_> {
+            let found = found.as_array().unwrap().iter();
+            found.map(|found| (found["ticker"].clone(), found["matches"].clone())).collect()
+        };
+        let expected = |rows: &[(&str, i64)]| -> Vec<_> {
+            rows.iter().map(|(ticker, matches)| (json!(ticker), json!(matches))).collect()
+        };
+
+        let found = fetch(&router, "/api/assets?query=pet").await;
+        assert_eq!(found[0]["last_close"]["price"], "6.5");
+        assert_eq!(
+            summary(found),
+            expected(&[("PETR3", 4), ("PETR4", 4), ("AUAU3", 4), ("E1CO34", 1)])
+        );
+        assert_eq!(
+            summary(fetch(&router, "/api/assets?query=pet&class=stock").await),
+            expected(&[("PETR3", 4), ("PETR4", 4), ("AUAU3", 4), ("PET 3", 4)])
+        );
+    }
 }
