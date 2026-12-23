@@ -9,6 +9,7 @@ pub struct Position {
     cost: Decimal,
 }
 
+/// something that changed a position on a given day
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
     pub on: NaiveDate,
@@ -24,6 +25,7 @@ pub struct Oversold {
     pub sold: Decimal,
 }
 
+/// what an event does to the quantity and the cost
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     /// every `denominator` units become `numerator`, so a reverse split has the smaller number on top

@@ -17,6 +17,7 @@ pub struct Quote {
     pub close: Decimal,
 }
 
+/// what kind of asset a ticker is, guessed from its ISIN, board and name
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssetClass {
     Stock,
