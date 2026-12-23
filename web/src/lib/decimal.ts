@@ -1,0 +1,8 @@
+/** reads a number typed the Brazilian way, such as "1.234,56", into "1234.56", or null if it is not one */
+export function parseDecimal(text: string, decimals: number, limit: number) {
+  const typed = text.trim();
+  const grouped = typed.includes(",") || /^[1-9]\d{0,2}(\.\d{3})+$/.test(typed);
+  const number = grouped ? typed.replaceAll(".", "").replace(",", ".") : typed;
+  const valid = new RegExp(`^\\d+(\\.\\d{1,${decimals}})?$`).test(number) && Number(number) < limit;
+  return valid ? number : null;
+}
