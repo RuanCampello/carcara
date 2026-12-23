@@ -24,7 +24,7 @@ export function AllocationLayers({ portfolio }: { portfolio: Portfolio }) {
         <h2 className="text-section">Alocação em camadas</h2>
         <p className="text-caption text-secondary">Classe, subclasse e ativo</p>
       </header>
-      <div data-layers className="relative flex gap-[3px] select-none cursor-crosshair" onPointerLeave={() => setActive(null)}>
+      <div data-layers className="relative flex gap-0.75 select-none cursor-crosshair" onPointerLeave={() => setActive(null)}>
         {active && <Tooltip {...active.slice} anchor={active.anchor} />}
         {portfolio.categories.filter(hasValue).map((category) => (
           <Column key={category.label} slice={category}>
@@ -37,12 +37,12 @@ export function AllocationLayers({ portfolio }: { portfolio: Portfolio }) {
                 &ensp;{formatWholeShare(category.share)}
               </span>
             </Block>
-            <div className="flex gap-[3px]">
+            <div className="flex gap-0.75">
               {category.subclasses.filter(hasValue).map((subclass) => (
                 <Column key={subclass.class} slice={subclass}>
                   <Block
                     {...blockProps(subclass, [category.label, subclass.class])}
-                    className={`h-12.5 py-[7px] pl-1 text-micro @min-[64px]:pl-1.5 ${subclass.colour}`}
+                    className={`h-12.5 py-1.75 pl-1 text-micro @min-[64px]:pl-1.5 ${subclass.colour}`}
                   >
                     <p className="truncate">{subclass.shortLabel}</p>
                     <p>{formatWholeShare(subclass.share)}</p>
@@ -73,7 +73,7 @@ function Column({ slice, children }: { slice: Slice; children: ReactNode }) {
   return (
     <div
       style={{ flexGrow: slice.value }}
-      className="@container flex min-w-0 basis-0 flex-col gap-[3px]"
+      className="@container flex min-w-0 basis-0 flex-col gap-0.75"
     >
       {children}
     </div>
