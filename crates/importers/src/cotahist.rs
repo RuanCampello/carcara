@@ -1,5 +1,5 @@
 use std::{
-    io::{self, BufRead, ErrorKind},
+    io::{self, BufRead},
     ops::Range,
     str::FromStr,
 };
@@ -28,6 +28,16 @@ pub enum AssetClass {
     Bdr,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("malformed COTAHIST record on line {line}")]
+    Malformed { line: usize },
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
 const DAILY_QUOTE: &[u8] = b"01";
 const CASH_MARKET: &[u8] = b"010";
 const REAL: &[u8] = b"R$  ";
@@ -52,16 +62,11 @@ const FUND_NAMES: [&str; 17] = [
 /// reads the cash market quotes of an unzipped COTAHIST file
 /// Fractional lots, derivatives, rights, receipts, prices from before the real and records
 /// without a closing price are skipped
-pub fn quotes(reader: impl BufRead) -> impl Iterator<Item = io::Result<Quote>> {
+pub fn quotes(reader: impl BufRead) -> impl Iterator<Item = Result<Quote>> {
     reader.split(b'\n').enumerate().filter_map(|(index, record)| match record {
         Ok(record) if !is_asset_quote(&record) => None,
-        Ok(record) => Some(Quote::parse(&record).ok_or_else(|| {
-            io::Error::new(
-                ErrorKind::InvalidData,
-                format!("malformed COTAHIST record on line {}", index + 1),
-            )
-        })),
-        Err(error) => Some(Err(error)),
+        Ok(record) => Some(Quote::parse(&record).ok_or(Error::Malformed { line: index + 1 })),
+        Err(error) => Some(Err(error.into())),
     })
 }
 
@@ -149,7 +154,7 @@ mod tests {
         }
     }
 
-    fn parse(records: &[&str]) -> std::io::Result<Vec<Quote>> {
+    fn parse(records: &[&str]) -> Result<Vec<Quote>> {
         quotes(records.join("\r\n").as_bytes()).collect()
     }
 
@@ -225,7 +230,7 @@ mod tests {
         let zero_factor = PETR4.replace("99991231000000100", "99991231000000000");
         for bad in [&PETR4[..100], &PETR4[..20], &bad_date, &zero_factor] {
             let error = parse(&[HEADER, bad]).unwrap_err();
-            assert_eq!(error.kind(), ErrorKind::InvalidData);
+            assert!(matches!(error, Error::Malformed { line: 2 }));
             assert_eq!(error.to_string(), "malformed COTAHIST record on line 2");
         }
     }
