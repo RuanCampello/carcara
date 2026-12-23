@@ -1,5 +1,6 @@
 mod api;
 mod history;
+mod splits;
 
 use sqlx::{PgPool, migrate::MigrateError, postgres::PgPoolOptions};
 use std::{env, io, net::Ipv4Addr, path::Path, process::ExitCode};
@@ -12,7 +13,7 @@ enum Error {
     #[error("PORT must be a port number, not `{0}`")]
     InvalidPort(String),
     #[error(
-        "unknown command `{0}`, expected `migrate`, `load-history`, `update-quotes` or none to serve"
+        "unknown command `{0}`, expected `migrate`, `load-history`, `update-quotes`, `update-splits` or none to serve"
     )]
     UnknownCommand(String),
     #[error("could not connect to the database: {0}")]
@@ -23,6 +24,8 @@ enum Error {
     LocalUser(#[source] sqlx::Error),
     #[error(transparent)]
     History(#[from] history::Error),
+    #[error(transparent)]
+    Splits(#[from] splits::Error),
     #[error("could not serve: {0}")]
     Serve(#[from] io::Error),
 }
@@ -54,6 +57,11 @@ async fn run() -> Result<(), Error> {
             let pool = connect().await?;
             migrate(&pool).await?;
             Ok(history::update(&pool, Path::new("data/cotahist")).await?)
+        },
+        Some("update-splits") => {
+            let pool = connect().await?;
+            migrate(&pool).await?;
+            Ok(splits::update(&pool).await?)
         },
         Some(command) => Err(Error::UnknownCommand(command.to_owned())),
     }

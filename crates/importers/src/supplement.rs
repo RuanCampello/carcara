@@ -1,0 +1,267 @@
+use chrono::{Datelike, NaiveDate, Weekday};
+use rust_decimal::Decimal;
+use serde::Deserialize;
+use serde_json::Value;
+use std::fmt;
+
+/// a split or reverse split of one class of a company's shares: every `denominator` units
+/// become `numerator`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Split {
+    /// what follows the company's four letters in the ticker, such as 3 in BBAS3
+    pub ticker_number: u8,
+    pub kind: Kind,
+    pub ex_date: NaiveDate,
+    pub numerator: i32,
+    pub denominator: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Company {
+    stock_dividends: Vec<Event>,
+}
+
+/// a corporate event as B3 words it
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    label: Box<str>,
+    factor: Box<str>,
+    isin_code: Box<str>,
+    last_date_prior: Box<str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Split,
+    ReverseSplit,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("malformed {0}")]
+    Malformed(Event),
+    #[error("cannot store the ratio of {0}")]
+    Ratio(Event),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// reads the splits and reverse splits of a `GetListedSupplementCompany` answer
+/// other events and those of securities that are not traded, such as receipts, are skipped
+pub fn splits(answer: &str) -> Result<Vec<Result<Split>>> {
+    // the json sometimes comes wrapped in a json string
+    let companies: Vec<Company> = match serde_json::from_str(answer)? {
+        Value::String(wrapped) => serde_json::from_str(&wrapped)?,
+        value => serde_json::from_value(value)?,
+    };
+
+    Ok(companies
+        .into_iter()
+        .take(1)
+        .flat_map(|company| company.stock_dividends)
+        .filter_map(|event| {
+            let kind = match &*event.label {
+                "DESDOBRAMENTO" => Kind::Split,
+                "GRUPAMENTO" => Kind::ReverseSplit,
+                _ => return None,
+            };
+            let ticker_number = ticker_number(&event.isin_code)?;
+
+            Some(Split::parse(ticker_number, kind, event))
+        })
+        .collect())
+}
+
+fn ticker_number(isin: &str) -> Option<u8> {
+    match isin.get(6..11)? {
+        "ACNOR" => Some(3),
+        "ACNPR" => Some(4),
+        "ACNPA" => Some(5),
+        "ACNPB" => Some(6),
+        "ACNPC" => Some(7),
+        "ACNPD" => Some(8),
+        unit if unit.starts_with("CDAM") || unit.starts_with("UNT") => Some(11),
+        _ => None,
+    }
+}
+
+/// a holiday may be returned, which is harmless as nothing trades on it
+fn next_weekday(day: NaiveDate) -> Option<NaiveDate> {
+    day.iter_days()
+        .skip(1)
+        .find(|day| !matches!(day.weekday(), Weekday::Sat | Weekday::Sun))
+}
+
+/// b3 rounds the factor of a 15 to 1 reverse split to `0,06666666667`
+fn whole_reciprocal(factor: Decimal) -> Option<i32> {
+    if factor <= Decimal::ZERO || factor >= Decimal::ONE {
+        return None;
+    }
+    let old = Decimal::ONE.checked_div(factor)?.round();
+
+    ((factor - Decimal::ONE / old).abs() < Decimal::new(1, 10))
+        .then(|| i32::try_from(old).ok())
+        .flatten()
+}
+
+const fn greatest_common_divisor(mut a: i128, mut b: i128) -> i128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+impl Split {
+    fn parse(ticker_number: u8, kind: Kind, event: Event) -> Result<Self> {
+        // factors look like `4.900,00000000000`
+        let factor = event.factor.replace('.', "").replace(',', ".");
+        let parsed = Decimal::from_str_exact(&factor).ok().zip(
+            NaiveDate::parse_from_str(&event.last_date_prior, "%d/%m/%Y")
+                .ok()
+                .and_then(next_weekday),
+        );
+        let Some((factor, ex_date)) = parsed else {
+            return Err(Error::Malformed(event));
+        };
+        let Some((numerator, denominator)) = kind.ratio(factor) else {
+            return Err(Error::Ratio(event));
+        };
+
+        Ok(Self { ticker_number, kind, ex_date, numerator, denominator })
+    }
+}
+
+impl Kind {
+    /// a split's factor is the percentage of shares added, a reverse split's is the multiplier
+    fn ratio(self, factor: Decimal) -> Option<(i32, i32)> {
+        let (value, whole) = match self {
+            Self::Split => (factor.checked_add(Decimal::ONE_HUNDRED)?, 100),
+            Self::ReverseSplit => match whole_reciprocal(factor) {
+                Some(old) => return Some((1, old)),
+                None => (factor, 1),
+            },
+        };
+        let value = value.normalize();
+        let numerator = value.mantissa();
+        let denominator = 10_i128.checked_pow(value.scale())?.checked_mul(whole)?;
+        if numerator <= 0 {
+            return None;
+        }
+        let divisor = greatest_common_divisor(numerator, denominator);
+
+        Some((
+            i32::try_from(numerator / divisor).ok()?,
+            i32::try_from(denominator / divisor).ok()?,
+        ))
+    }
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { label, factor, isin_code, last_date_prior } = self;
+
+        write!(formatter, "{label} of {isin_code} after {last_date_prior} with factor {factor}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(events: &[(&str, &str, &str, &str)]) -> String {
+        let events: Vec<String> = events
+            .iter()
+            .map(|(label, factor, isin, day)| {
+                format!(
+                    r#"{{"factor":"{factor}","isinCode":"{isin}","label":"{label}","lastDatePrior":"{day}"}}"#
+                )
+            })
+            .collect();
+
+        format!(r#"[{{"code":"BBAS","stockDividends":[{}]}}]"#, events.join(","))
+    }
+
+    fn split(ticker_number: u8, kind: Kind, ex_date: &str, ratio: (i32, i32)) -> Split {
+        let (numerator, denominator) = ratio;
+
+        Split {
+            ticker_number,
+            kind,
+            ex_date: ex_date.parse().unwrap(),
+            numerator,
+            denominator,
+        }
+    }
+
+    fn read(answer: &str) -> Vec<Split> {
+        splits(answer).unwrap().into_iter().map(Result::unwrap).collect()
+    }
+
+    fn reverse_split(factor: &str) -> Result<Split> {
+        let answer = answer(&[("GRUPAMENTO", factor, "BRHAPVACNOR4", "05/06/2025")]);
+        splits(&answer).unwrap().remove(0)
+    }
+
+    #[test]
+    fn reads_splits_and_reverse_splits_of_traded_securities() {
+        let answer = answer(&[
+            ("DESDOBRAMENTO", "100,00000000000", "BRBBASA04OR8", "15/04/2024"),
+            ("DESDOBRAMENTO", "100,00000000000", "BRBBASACNOR3", "15/04/2024"),
+            ("GRUPAMENTO", "0,10000000000", "BRMGLUACNOR2", "24/05/2024"),
+            ("GRUPAMENTO", "0,00100000000", "BRBBASN01OR7", "23/01/2004"),
+            ("BONIFICACAO", "20,00000000000", "BRBBASACNOR3", "17/06/1996"),
+            ("DESDOBRAMENTO", "4.900,00000000000", "BRBBDCACNPR8", "08/06/2009"),
+            ("DESDOBRAMENTO", "400,00000000000", "BRKLBNCDAM18", "24/03/2014"),
+            ("DESDOBRAMENTO", "300,00000000000", "BRBPACUNT006", "30/06/2021"),
+        ]);
+
+        assert_eq!(
+            read(&answer),
+            [
+                split(3, Kind::Split, "2024-04-16", (2, 1)),
+                split(3, Kind::ReverseSplit, "2024-05-27", (1, 10)),
+                split(4, Kind::Split, "2009-06-09", (50, 1)),
+                split(11, Kind::Split, "2014-03-25", (5, 1)),
+                split(11, Kind::Split, "2021-07-01", (4, 1)),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_an_answer_wrapped_in_a_string() {
+        let answer = answer(&[("DESDOBRAMENTO", "50,00000000000", "BRITSAACNPR7", "15/04/2024")]);
+        let wrapped = serde_json::to_string(&answer).unwrap();
+
+        assert_eq!(read(&wrapped), [split(4, Kind::Split, "2024-04-16", (3, 2))]);
+    }
+
+    #[test]
+    fn recovers_the_ratios_b3_rounds() {
+        for (factor, ratio) in [
+            ("0,06666666667", (1, 15)),
+            ("0,01818181819", (1, 55)),
+            ("0,00395256920", (1, 253)),
+            ("0,40000000000", (2, 5)),
+        ] {
+            let parsed = reverse_split(factor).unwrap();
+            assert_eq!(parsed, split(3, Kind::ReverseSplit, "2025-06-06", ratio));
+        }
+    }
+
+    #[test]
+    fn names_the_event_it_cannot_read() {
+        for factor in ["0,00000000000", "-1,00000000000", "0,66666666667"] {
+            assert!(matches!(reverse_split(factor), Err(Error::Ratio(_))));
+        }
+
+        let error = reverse_split("ten").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "malformed GRUPAMENTO of BRHAPVACNOR4 after 05/06/2025 with factor ten"
+        );
+    }
+}

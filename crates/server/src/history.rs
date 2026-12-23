@@ -86,8 +86,7 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     .fetch_one(pool)
     .await?;
     let latest = latest.ok_or(Error::NoQuotes)?;
-    // são paulo has been at utc-3 all year round since 2019
-    let today = (Utc::now() - TimeDelta::hours(3)).date_naive();
+    let today = today();
     fs::create_dir_all(directory).await?;
     let client = client();
 
@@ -116,7 +115,12 @@ impl DownloadError {
     }
 }
 
-fn client() -> Client {
+pub fn today() -> NaiveDate {
+    // são paulo has been at utc-3 all year round since 2019
+    (Utc::now() - TimeDelta::hours(3)).date_naive()
+}
+
+pub fn client() -> Client {
     // b3 often stalls halfway through a file
     Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -150,21 +154,27 @@ async fn download(client: &Client, directory: &Path, year: i32) -> Result<PathBu
     Ok(file)
 }
 
+pub async fn with_retries<T>(
+    download: impl AsyncFn() -> Result<T, DownloadError>,
+) -> Result<T, DownloadError> {
+    let mut attempt = 1;
+    loop {
+        match download().await {
+            Err(source) if attempt < ATTEMPTS && !source.is_not_found() => {
+                time::sleep(Duration::from_secs(2 * u64::from(attempt))).await;
+                attempt += 1;
+            },
+            result => return result,
+        }
+    }
+}
+
 async fn fetch_with_retries(
     client: &Client,
     url: &str,
     destination: &Path,
 ) -> Result<(), DownloadError> {
-    let mut attempt = 1;
-    while let Err(source) = fetch(client, url, destination).await {
-        if attempt == ATTEMPTS || source.is_not_found() {
-            return Err(source);
-        }
-        time::sleep(Duration::from_secs(2 * u64::from(attempt))).await;
-        attempt += 1;
-    }
-
-    Ok(())
+    with_retries(|| fetch(client, url, destination)).await
 }
 
 async fn fetch(client: &Client, url: &str, destination: &Path) -> Result<(), DownloadError> {

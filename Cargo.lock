@@ -205,6 +205,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "rust_decimal",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -213,6 +215,7 @@ name = "carcara-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "carcara-core",
  "carcara-importers",
  "chrono",

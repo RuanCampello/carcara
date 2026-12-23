@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 axum = "0.8.9"
+base64 = "0.22.1"
 carcara-core = { path = "../core" }
 carcara-importers = { path = "../importers" }
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde"] }
