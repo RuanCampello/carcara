@@ -15,28 +15,28 @@ export function HistoryTable({ trades }: { trades: Trade[] }) {
   const [deleting, setDeleting] = useState<Trade | null>(null);
 
   return (
-    <section className="flex flex-col gap-4 rounded-10 border border-default bg-card p-5">
-      <h2 id="history" className="text-section">
+    <section className="flex min-h-0 flex-col overflow-hidden rounded-10 border border-default bg-card">
+      <h2 id="history" className="px-5 pt-5 pb-3 text-section">
         Histórico
       </h2>
-      <div className="overflow-x-auto overflow-y-hidden">
+      <div className="min-h-0 overflow-auto scheme-dark">
         <table
           ref={table}
           aria-labelledby="history"
           className="w-full min-w-200 table-fixed border-separate border-spacing-0 text-right whitespace-nowrap tabular-nums"
         >
           <colgroup>
-            <col className="w-30" />
+            <col className="w-35" />
             <col className="w-28" />
             <col />
             <col className="w-30" />
             <col className="w-36" />
             <col className="w-40" />
-            <col className="w-25" />
+            <col className="w-30" />
           </colgroup>
-          <thead className="text-caption text-secondary">
+          <thead className="sticky top-0 z-10 bg-card text-caption text-secondary">
             <tr className="h-9 *:border-b *:border-default">
-              <th className="text-left font-normal">Data</th>
+              <th className="pl-5 text-left font-normal">Data</th>
               <th className="text-left font-normal">Tipo</th>
               <th className="text-left font-normal">Ativo</th>
               <th className="font-normal">Quantidade</th>
@@ -86,9 +86,9 @@ function TradeRow({
   return (
     <tr
       style={appearsAfter(order)}
-      className="h-12 *:border-b *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
+      className="h-12 not-last:*:border-b *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
     >
-      <td className="text-left text-secondary">{date}</td>
+      <td className="pl-5 text-left text-secondary">{date}</td>
       <td className="text-left text-secondary">{type}</td>
       <th title={asset.name} className="truncate text-left font-semibold">
         {name}
@@ -104,7 +104,7 @@ function TradeRow({
       <td>
         <Money>{formatReais(tradeTotal(side, quantity, price, fees))}</Money>
       </td>
-      <td>
+      <td className="pr-5">
         <div className="flex justify-end gap-1">
           <RowAction
             label={`Editar ${description}`}

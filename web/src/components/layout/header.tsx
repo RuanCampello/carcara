@@ -13,7 +13,7 @@ export function Header({
   const Icon = valuesHidden ? EyeSlashIcon : EyeIcon;
 
   return (
-    <header className="flex h-17 shrink-0 items-center justify-end gap-2 border-b border-default px-6">
+    <header className="flex h-17 shrink-0 items-center justify-end gap-2 border-b border-default px-6 xl:px-9">
       <button
         type="button"
         aria-label="Esconder valores"

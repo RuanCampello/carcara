@@ -15,7 +15,7 @@ export function AppLayout({ actions }: { actions: ReactNode }) {
           onToggleValues={() => setValuesHidden((hidden) => !hidden)}
           actions={actions}
         />
-        <main className="flex flex-col gap-4 px-6 py-5">
+        <main className="flex flex-col gap-4 px-6 py-5 xl:px-9 xl:py-7">
           <Outlet />
         </main>
       </div>

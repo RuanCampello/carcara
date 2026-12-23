@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useRevalidator } from "react-router";
 
 export function Title({ children }: { children: ReactNode }) {
-  return <h1 className="flex h-11 items-center text-title">{children}</h1>;
+  return <h1 className="flex h-11 shrink-0 items-center text-title">{children}</h1>;
 }
 
 /** one number of the row beside a title, inside a `dl` */

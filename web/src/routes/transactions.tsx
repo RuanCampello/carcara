@@ -11,14 +11,14 @@ export function Component() {
   const trades = useLoaderData<typeof loader>();
 
   return (
-    <>
+    <div className="flex h-[calc(100dvh-(--spacing(27)))] flex-col gap-4 xl:h-[calc(100dvh-(--spacing(31)))]">
       <Title>Lançamentos</Title>
       {trades.length === 0 ? (
         <Notice>Nenhum lançamento ainda. Suas compras e vendas aparecem aqui.</Notice>
       ) : (
         <HistoryTable trades={trades} />
       )}
-    </>
+    </div>
   );
 }
 
