@@ -96,17 +96,23 @@ export function Calendar({
           <LegendItem className="border border-primary">Hoje</LegendItem>
         </ul>
       </div>
-      <aside className="w-77.5 shrink-0 border-l border-default p-5">
-        {day ? (
-          <DayDetail
-            date={day}
-            paid={payments.filter(({ pay_date }) => pay_date === day)}
-            recorded={payments.filter(({ record_date }) => record_date === day)}
-            onClose={() => setChosen(null)}
-          />
-        ) : (
-          <MonthSummary paid={paidIn(payments, period)} payments={payments} />
-        )}
+      <aside className="relative w-77.5 shrink-0 border-l border-default">
+        {/* out of the flow, so that the calendar alone decides the height */}
+        <div
+          key={day ?? period}
+          className="absolute inset-0 overflow-y-auto rounded-r-10 px-5 pb-5 scheme-dark"
+        >
+          {day ? (
+            <DayDetail
+              date={day}
+              paid={payments.filter(({ pay_date }) => pay_date === day)}
+              recorded={payments.filter(({ record_date }) => record_date === day)}
+              onClose={() => setChosen(null)}
+            />
+          ) : (
+            <MonthSummary paid={paidIn(payments, period)} payments={payments} />
+          )}
+        </div>
       </aside>
     </section>
   );

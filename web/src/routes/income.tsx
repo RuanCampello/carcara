@@ -1,29 +1,36 @@
 import { useState } from "react";
 import { useLoaderData, type LoaderFunctionArgs } from "react-router";
-import { MonthBars } from "@/components/month-bars";
 import { Money } from "@/components/money";
 import { Figure, Notice, RetryButton, Title } from "@/components/page";
+import { YearPicker } from "@/components/year-picker";
 import { Accumulated } from "@/features/income/accumulated";
 import { fetchIncome } from "@/features/income/api";
 import { Calendar } from "@/features/income/calendar";
 import { byMonth, paidIn, sumNet, toPayment } from "@/features/income/income";
-import { ByKind, TopPayers } from "@/features/income/rankings";
+import { IncomeByMonth } from "@/features/income/income-by-month";
+import { ByAsset } from "@/features/income/by-asset";
 import { fetchHoldings } from "@/features/positions/api";
+import { fetchTrades } from "@/features/transactions/api";
 import { localToday } from "@/features/transactions/fields";
-import { formatReais, formatShare, formatWholeReais } from "@/lib/format";
+import { formatReais, formatShare } from "@/lib/format";
 
 export async function loader({ request: { signal } }: LoaderFunctionArgs) {
-  const [income, holdings] = await Promise.all([fetchIncome(signal), fetchHoldings(signal)]);
+  const [income, holdings, trades] = await Promise.all([
+    fetchIncome(signal),
+    fetchHoldings(signal),
+    fetchTrades(signal),
+  ]);
   // the only classes whose income is known
   const payers = holdings.filter(({ asset }) => asset.class === "stock" || asset.class === "fii");
   return {
     payments: income.map(toPayment),
+    years: yearsOf([...trades.map(({ traded_on }) => traded_on), ...income.map(({ pay_date }) => pay_date)]),
     cost: payers.reduce((sum, { cost }) => sum + Number(cost), 0),
   };
 }
 
 export function Component() {
-  const { payments, cost } = useLoaderData<typeof loader>();
+  const { payments, years, cost } = useLoaderData<typeof loader>();
   const today = localToday();
   const [thisYear, thisMonth] = today.split("-").map(Number);
   const [shown, setShown] = useState(thisYear * 12 + thisMonth - 1);
@@ -42,25 +49,27 @@ export function Component() {
   const ofYear = paidIn(payments, String(year));
   const received = sumNet(ofYear.filter(({ pay_date }) => pay_date! <= today));
   const total = sumNet(ofYear);
-  const amounts = byMonth(payments, year);
   const monthsOver = year < thisYear ? 12 : year === thisYear ? thisMonth : 0;
 
   return (
     <>
       <div className="flex items-end justify-between">
-        <Title>Proventos</Title>
+        <div className="flex items-center gap-4">
+          <Title>Proventos</Title>
+          <YearPicker
+            first={Math.min(years.first, year)}
+            last={Math.max(years.last, year)}
+            value={year}
+            onChange={(year) => setShown(year * 12 + (year === thisYear ? thisMonth - 1 : month))}
+          />
+        </div>
         <dl className="flex gap-9 tabular-nums">
-          <Figure label={`Recebido em ${year}`}>
+          <Figure label="Recebido">
             <Money>{formatReais(received)}</Money>
           </Figure>
-          <Figure label={`Previsto em ${year}`}>
+          <Figure label="Previsto">
             <Money>{formatReais(total - received)}</Money>
           </Figure>
-          {monthsOver > 0 && (
-            <Figure label="Média mensal">
-              <Money>{formatReais(received / monthsOver)}</Money>
-            </Figure>
-          )}
           {year === thisYear && cost > 0 && (
             <Figure label="Sobre o custo">{formatShare(total / cost)}</Figure>
           )}
@@ -72,25 +81,29 @@ export function Component() {
         month={month}
         onMove={(by) => setShown((shown) => shown + by)}
       />
-      {total > 0 && (
-        <div key={year} className="grid grid-cols-2 gap-4">
-          <section className="flex flex-col gap-4 rounded-10 border border-default bg-card p-5">
-            <header className="flex items-center justify-between">
-              <h2 className="text-section">Proventos em {year}</h2>
-              <p className="text-caption text-secondary">Mês a mês</p>
-            </header>
-            <p className="text-number tabular-nums">
-              <Money>{formatReais(total)}</Money>
-            </p>
-            <MonthBars amounts={amounts} highlighted={month} format={formatWholeReais} />
-          </section>
-          <Accumulated amounts={amounts} year={year} currentMonth={monthsOver} />
-          <TopPayers payments={ofYear} year={year} />
-          <ByKind payments={ofYear} />
-        </div>
+      {total === 0 ? (
+        <Notice>Nenhum provento encontrado em {year}.</Notice>
+      ) : (
+        <>
+          <IncomeByMonth
+            payments={payments}
+            year={year}
+            chosen={month}
+            onChoose={(month) => setShown(year * 12 + month)}
+          />
+          <div key={year} className="grid grid-cols-2 gap-4">
+            <Accumulated amounts={byMonth(payments, year)} currentMonth={monthsOver} />
+            <ByAsset payments={ofYear} />
+          </div>
+        </>
       )}
     </>
   );
+}
+
+function yearsOf(dates: (string | null)[]) {
+  const years = dates.filter((date) => date !== null).map((date) => Number(date.slice(0, 4)));
+  return { first: Math.min(...years), last: Math.max(...years) };
 }
 
 export function ErrorBoundary() {

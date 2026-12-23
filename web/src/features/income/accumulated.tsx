@@ -4,11 +4,9 @@ import { formatReais, months } from "@/lib/format";
 /** the income of a year adding up month by month, dashed where it is still to be paid */
 export function Accumulated({
   amounts,
-  year,
   currentMonth,
 }: {
   amounts: number[];
-  year: number;
   /** how many months are over or running, 12 for a past year */
   currentMonth: number;
 }) {
@@ -20,10 +18,7 @@ export function Accumulated({
 
   return (
     <section className="flex flex-col gap-4 rounded-10 border border-default bg-card p-5">
-      <header className="flex items-center justify-between">
-        <h2 className="text-section">Proventos acumulados</h2>
-        <p className="text-caption text-secondary">{year}</p>
-      </header>
+      <h2 className="text-section">Proventos acumulados</h2>
       <p className="text-number tabular-nums">
         <Money>{formatReais(sum)}</Money>
       </p>

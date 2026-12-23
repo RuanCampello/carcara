@@ -18,7 +18,7 @@ export function MonthSummary({ paid, payments }: { paid: Payment[]; payments: Pa
 
   return (
     <>
-      <p className="text-secondary">Total do mês</p>
+      <p className="pt-5 text-secondary">Total do mês</p>
       <p className="pt-2 pb-3 text-title tabular-nums">
         <Money>{formatReais(total)}</Money>
       </p>
@@ -41,9 +41,6 @@ export function MonthSummary({ paid, payments }: { paid: Payment[]; payments: Pa
           </dl>
         </>
       )}
-      <p className="pt-3 text-caption text-secondary">
-        Clique num dia com provento para abrir o detalhe.
-      </p>
     </>
   );
 }
@@ -61,7 +58,7 @@ export function DayDetail({
 }) {
   return (
     <>
-      <header className="flex items-center justify-between pb-3">
+      <header className="sticky top-0 z-10 flex items-center justify-between bg-card pt-5 pb-3">
         <h3 className="text-section">{formatDate(date)}</h3>
         <button
           type="button"

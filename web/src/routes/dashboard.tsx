@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { useLoaderData, type LoaderFunctionArgs } from "react-router";
-import { MonthBars } from "@/components/month-bars";
 import { Money } from "@/components/money";
 import { Figure, Notice, RetryButton, Title } from "@/components/page";
+import { YearPicker } from "@/components/year-picker";
 import { Allocation } from "@/features/dashboard/allocation";
 import { fetchHistory } from "@/features/dashboard/api";
 import { Evolution } from "@/features/dashboard/evolution";
@@ -10,13 +11,14 @@ import { Performance } from "@/features/dashboard/performance";
 import { internalRate, monthOf, periodsBy, yearlyGrowth } from "@/features/dashboard/returns";
 import { UpcomingIncome } from "@/features/dashboard/upcoming-income";
 import { fetchIncome } from "@/features/income/api";
-import { byMonth, paidIn, sumNet, toPayment } from "@/features/income/income";
+import { toPayment } from "@/features/income/income";
+import { IncomeByMonth } from "@/features/income/income-by-month";
 import { fetchHoldings } from "@/features/positions/api";
 import { buildPortfolio } from "@/features/positions/portfolio";
 import { fetchScores } from "@/features/scores/api";
 import { fetchTargets } from "@/features/targets/api";
 import { localToday } from "@/features/transactions/fields";
-import { formatChange, formatReais, formatWholeReais, monthNames } from "@/lib/format";
+import { formatChange, formatReais, monthNames } from "@/lib/format";
 
 export async function loader({ request: { signal } }: LoaderFunctionArgs) {
   const [history, holdings, targets, scores, income] = await Promise.all([
@@ -36,6 +38,9 @@ export async function loader({ request: { signal } }: LoaderFunctionArgs) {
 
 export function Component() {
   const { history, portfolio, gain, payments } = useLoaderData<typeof loader>();
+  const year = Number(localToday().slice(0, 4));
+  const [incomeYear, setIncomeYear] = useState(year);
+
   if (history.length === 0) {
     return (
       <>
@@ -45,12 +50,10 @@ export function Component() {
     );
   }
 
-  const [year, month] = localToday().split("-").map(Number);
   const monthly = periodsBy(history, monthOf);
   const latest = monthly[monthly.length - 1];
   const latestMonth = monthNames[Number(latest.last.on.slice(5, 7)) - 1].toLowerCase();
   const rates = { TWR: yearlyGrowth(history), TIR: internalRate(history) };
-  const ofYear = paidIn(payments, String(year));
 
   return (
     <>
@@ -83,20 +86,17 @@ export function Component() {
       <div className="grid grid-cols-2 gap-4">
         <Evolution history={history} />
         <MonthlyReturns history={history} />
-        <section className="flex flex-col gap-4 rounded-10 border border-default bg-card p-5">
-          <header className="flex items-center justify-between">
-            <h2 className="text-section">Proventos em {year}</h2>
-            <p className="text-caption text-secondary">Já recebidos e previstos</p>
-          </header>
-          <p className="text-number tabular-nums">
-            <Money>{formatReais(sumNet(ofYear))}</Money>
-          </p>
-          <MonthBars
-            amounts={byMonth(payments, year)}
-            highlighted={month - 1}
-            format={formatWholeReais}
+        <IncomeByMonth
+          payments={payments}
+          year={incomeYear}
+        >
+          <YearPicker
+            first={Number(history[0].on.slice(0, 4))}
+            last={year}
+            value={incomeYear}
+            onChange={setIncomeYear}
           />
-        </section>
+        </IncomeByMonth>
         <UpcomingIncome payments={payments} />
       </div>
     </>
