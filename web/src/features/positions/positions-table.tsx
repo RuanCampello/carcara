@@ -128,7 +128,11 @@ function PositionRow({
         {position.label}
       </th>
       <td>
-        <Money mask="••••">{formatQuantity(position.quantity)}</Money>
+        {position.quantity === null ? (
+          "–"
+        ) : (
+          <Money mask="••••">{formatQuantity(position.quantity)}</Money>
+        )}
       </td>
       <td>{orDash(position.averagePrice, formatReais)}</td>
       <td>{orDash(position.lastPrice, formatReais)}</td>

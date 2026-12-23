@@ -1,6 +1,6 @@
-import type { AssetClass, Holding } from "@/features/positions/api";
+import type { AssetClass, Holding, Product } from "@/features/positions/api";
 
-const assets: [label: string, assetClass: AssetClass, quantity: number, value: number, change: number][] = [
+const assets: [label: string, assetClass: AssetClass, quantity: number | Product, value: number, change: number][] = [
   ["ITSA4", "stock", 1000, 10890, 0.437],
   ["WEGE3", "stock", 200, 9408, 0.396],
   ["CMIG4", "stock", 700, 8330, 0.315],
@@ -16,9 +16,9 @@ const assets: [label: string, assetClass: AssetClass, quantity: number, value: n
   ["GOLD11", "etf", 200, 5220, 0.458],
   ["BTLG11", "fii", 45, 4689, 0.059],
   ["KNRI11", "fii", 28, 4242, 0.098],
-  ["LCI 93% CDI", "fixed_post", 1, 20230, 0.19],
-  ["CDB 104% CDI", "fixed_post", 1, 5950, 0.19],
-  ["CDB 12,4%", "fixed_pre", 1, 4760, 0.19],
+  ["LCI 93% CDI", "fixed_post", "lci", 20230, 0.19],
+  ["CDB 104% CDI", "fixed_post", "cdb", 5950, 0.19],
+  ["CDB 12,4%", "fixed_pre", "cdb", 4760, 0.19],
   ["Tesouro Pré 2029", "fixed_pre", 3, 2380, 0.19],
   ["Tesouro IPCA+ 2035", "fixed_inflation", 3, 6890, 0.148],
   ["Bitcoin", "crypto", 0.0125, 7000, 0.474],
@@ -26,10 +26,11 @@ const assets: [label: string, assetClass: AssetClass, quantity: number, value: n
 
 /** the portfolio from the Figma file, shown only in development while there are no trades */
 export function exampleHoldings(): Holding[] {
-  return assets.map(([label, assetClass, quantity, value, change], id) => {
+  return assets.map(([label, assetClass, held, value, change], id) => {
+    const [quantity, product] = typeof held === "number" ? [held, null] : [1, held];
     const cost = value / (1 + change);
     return {
-      asset: { id, ticker: null, name: label, class: assetClass },
+      asset: { id, ticker: null, name: label, class: assetClass, product },
       quantity: String(quantity),
       average_price: String(cost / quantity),
       cost: String(cost),

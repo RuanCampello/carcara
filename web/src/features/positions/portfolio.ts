@@ -1,4 +1,4 @@
-import type { AssetClass, Holding } from "@/features/positions/api";
+import { hasUnits, type AssetClass, type Holding } from "@/features/positions/api";
 import { colourBySize, type Palette } from "@/features/positions/colours";
 
 type Summary = {
@@ -13,7 +13,8 @@ export type Position = Summary & {
   id: number;
   name: string;
   hasPrice: boolean;
-  quantity: number;
+  /** null, like the prices, for assets without units, such as a CDB */
+  quantity: number | null;
   averagePrice: number | null;
   lastPrice: number | null;
 };
@@ -30,7 +31,7 @@ export type Category = Group & {
 
 export type Portfolio = Summary & { categories: Category[] };
 
-const categories: {
+export const categories: {
   label: string;
   shortLabel: string;
   palette: Palette;
@@ -90,9 +91,13 @@ export function buildPortfolio(holdings: Holding[]): Portfolio {
     id: holding.asset.id,
     name: holding.asset.name,
     hasPrice: holding.value !== null,
-    quantity: Number(holding.quantity),
-    averagePrice: toNumber(holding.average_price),
-    lastPrice: toNumber(holding.last_close?.price ?? null),
+    ...(hasUnits(holding.asset)
+      ? {
+          quantity: Number(holding.quantity),
+          averagePrice: toNumber(holding.average_price),
+          lastPrice: toNumber(holding.last_close?.price ?? null),
+        }
+      : { quantity: null, averagePrice: null, lastPrice: null }),
   });
 
   return {

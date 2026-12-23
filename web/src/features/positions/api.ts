@@ -9,8 +9,25 @@ export type AssetClass =
   | "fixed_inflation"
   | "crypto";
 
+/** fixed income that each user registers, as opposed to what trades at B3 */
+export type Product = "cdb" | "lci" | "lca" | "debenture" | "cri" | "cra";
+
+export type Asset = {
+  id: number;
+  ticker: string | null;
+  name: string;
+  class: AssetClass;
+  /** only for what the user registers */
+  product: Product | null;
+};
+
+/** registered fixed income is an amount of money, whose quantity and unit price mean nothing */
+export function hasUnits(asset: Asset) {
+  return asset.product === null;
+}
+
 export type Holding = {
-  asset: { id: number; ticker: string | null; name: string; class: AssetClass };
+  asset: Asset;
   quantity: string;
   average_price: string | null;
   cost: string;
