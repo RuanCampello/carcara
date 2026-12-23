@@ -1,14 +1,18 @@
 import { EyeIcon, EyeSlashIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
+import { AccountMenu } from "@/features/account/account-menu";
+import type { Account } from "@/features/account/api";
 
 export function Header({
   valuesHidden,
   onToggleValues,
   actions,
+  account,
 }: {
   valuesHidden: boolean;
   onToggleValues: () => void;
   actions: ReactNode;
+  account: Account;
 }) {
   const Icon = valuesHidden ? EyeSlashIcon : EyeIcon;
 
@@ -24,6 +28,7 @@ export function Header({
         <Icon size={20} />
       </button>
       {actions}
+      <AccountMenu account={account} />
     </header>
   );
 }

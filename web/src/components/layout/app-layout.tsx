@@ -1,9 +1,17 @@
 import { useState, type ReactNode } from "react";
-import { Outlet } from "react-router";
+import { Outlet, redirect, useLoaderData, type LoaderFunctionArgs } from "react-router";
 import { Header } from "@/components/layout/header";
 import { Sidebar } from "@/components/layout/sidebar";
+import { Notice, RetryButton } from "@/components/page";
+import { fetchSession } from "@/features/account/api";
+
+export async function loader({ request: { signal } }: LoaderFunctionArgs) {
+  const { account } = await fetchSession(signal);
+  return account ?? redirect("/login");
+}
 
 export function AppLayout({ actions }: { actions: ReactNode }) {
+  const account = useLoaderData<typeof loader>();
   const [valuesHidden, setValuesHidden] = useState(false);
 
   return (
@@ -14,11 +22,23 @@ export function AppLayout({ actions }: { actions: ReactNode }) {
           valuesHidden={valuesHidden}
           onToggleValues={() => setValuesHidden((hidden) => !hidden)}
           actions={actions}
+          account={account}
         />
         <main className="flex flex-col gap-4 px-6 py-5 xl:px-9 xl:py-7">
           <Outlet />
         </main>
       </div>
+    </div>
+  );
+}
+
+export function Unreachable() {
+  return (
+    <div className="flex h-dvh items-center justify-center p-6">
+      <Notice>
+        Não foi possível falar com o servidor.
+        <RetryButton />
+      </Notice>
     </div>
   );
 }
