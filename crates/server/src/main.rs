@@ -1,5 +1,8 @@
 mod api;
+mod b3;
 mod history;
+mod indices;
+mod payouts;
 mod splits;
 
 use sqlx::{PgPool, migrate::MigrateError, postgres::PgPoolOptions};
@@ -13,7 +16,7 @@ enum Error {
     #[error("PORT must be a port number, not `{0}`")]
     InvalidPort(String),
     #[error(
-        "unknown command `{0}`, expected `migrate`, `load-history`, `update-quotes`, `update-splits` or none to serve"
+        "unknown command `{0}`, expected `migrate`, `load-history`, `update-quotes`, `update-splits`, `update-payouts`, `update-indices` or none to serve"
     )]
     UnknownCommand(String),
     #[error("could not connect to the database: {0}")]
@@ -26,6 +29,10 @@ enum Error {
     History(#[from] history::Error),
     #[error(transparent)]
     Splits(#[from] splits::Error),
+    #[error(transparent)]
+    Indices(#[from] indices::Error),
+    #[error(transparent)]
+    Payouts(#[from] payouts::Error),
     #[error("could not serve: {0}")]
     Serve(#[from] io::Error),
 }
@@ -62,6 +69,16 @@ async fn run() -> Result<(), Error> {
             let pool = connect().await?;
             migrate(&pool).await?;
             Ok(splits::update(&pool).await?)
+        },
+        Some("update-indices") => {
+            let pool = connect().await?;
+            migrate(&pool).await?;
+            Ok(indices::update(&pool).await?)
+        },
+        Some("update-payouts") => {
+            let pool = connect().await?;
+            migrate(&pool).await?;
+            Ok(payouts::update(&pool).await?)
         },
         Some(command) => Err(Error::UnknownCommand(command.to_owned())),
     }

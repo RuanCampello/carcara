@@ -1,10 +1,10 @@
-use crate::history::{self, DownloadError};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use crate::{
+    b3,
+    history::{self, DownloadError},
+};
 use carcara_importers::supplement::{self, Kind};
-use reqwest::{Client, header::USER_AGENT};
+use serde_json::json;
 use sqlx::PgPool;
-use std::time::Duration;
-use tokio::time;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -16,10 +16,7 @@ pub enum Error {
     Answer { company: String, source: supplement::Error },
 }
 
-const SOURCE: &str = "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedSupplementCompany";
-// b3 turns away clients that do not look like a browser
-const BROWSER: &str = "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/140.0";
-const PAUSE: Duration = Duration::from_millis(500);
+const METHOD: &str = "listedCompaniesProxy/CompanyCall/GetListedSupplementCompany";
 
 /// stores the splits and reverse splits of every share that has been traded
 pub async fn update(pool: &PgPool) -> Result<(), Error> {
@@ -35,60 +32,51 @@ pub async fn update(pool: &PgPool) -> Result<(), Error> {
 
     for shares in traded.chunk_by(|(_, one), (_, other)| one[..4] == other[..4]) {
         let company = &shares[0].1[..4];
-        let query = format!(r#"{{"issuingCompany":"{company}","language":"pt-br"}}"#);
-        let url = format!("{SOURCE}/{}", STANDARD.encode(query));
-        let answer = history::with_retries(|| fetch(&client, &url))
-            .await
-            .map_err(|source| Error::Download { company: company.to_owned(), source })?;
-
-        if answer.is_empty() {
-            println!("{company}: not listed by B3, skipped");
-        } else {
-            let splits = supplement::splits(&answer)
-                .map_err(|source| Error::Answer { company: company.to_owned(), source })?;
-            let mut added = 0;
-            // announced splits wait, as positions apply every stored one
-            for split in splits {
-                let split = match split {
-                    Ok(split) if split.ex_date <= today => split,
-                    Ok(_) => continue,
-                    Err(error) => {
-                        eprintln!("{company}: {error}, skipped");
-                        continue;
-                    },
-                };
-                let number = split.ticker_number.to_string();
-                let Some((asset_id, _)) = shares.iter().find(|(_, ticker)| ticker[4..] == number)
-                else {
+        let query = json!({ "issuingCompany": company, "language": "pt-br" });
+        let answer = match b3::ask(&client, METHOD, &query).await {
+            Ok(answer) => answer,
+            Err(DownloadError::Empty) => {
+                println!("{company}: B3 sent nothing, it does not list it or is failing, skipped");
+                continue;
+            },
+            Err(source) => return Err(Error::Download { company: company.to_owned(), source }),
+        };
+        let splits = supplement::splits(&answer)
+            .map_err(|source| Error::Answer { company: company.to_owned(), source })?;
+        let mut added = 0;
+        // announced splits wait, as positions apply every stored one
+        for split in splits {
+            let split = match split {
+                Ok(split) if split.ex_date <= today => split,
+                Ok(_) => continue,
+                Err(error) => {
+                    eprintln!("{company}: {error}, skipped");
                     continue;
-                };
-                added += sqlx::query(
-                    "insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
-                    values ($1, $2::corporate_event_kind, $3, $4, $5)
-                    on conflict do nothing",
-                )
-                .bind(asset_id)
-                .bind(kind_label(split.kind))
-                .bind(split.ex_date)
-                .bind(split.numerator)
-                .bind(split.denominator)
-                .execute(pool)
-                .await?
-                .rows_affected();
-            }
-            println!("{company}: {added} splits added");
+                },
+            };
+            let number = split.ticker_number.to_string();
+            let Some((asset_id, _)) = shares.iter().find(|(_, ticker)| ticker[4..] == number)
+            else {
+                continue;
+            };
+            added += sqlx::query(
+                "insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
+                values ($1, $2::corporate_event_kind, $3, $4, $5)
+                on conflict do nothing",
+            )
+            .bind(asset_id)
+            .bind(kind_label(split.kind))
+            .bind(split.ex_date)
+            .bind(split.numerator)
+            .bind(split.denominator)
+            .execute(pool)
+            .await?
+            .rows_affected();
         }
-
-        time::sleep(PAUSE).await;
+        println!("{company}: {added} splits added");
     }
 
     Ok(())
-}
-
-async fn fetch(client: &Client, url: &str) -> Result<String, DownloadError> {
-    let response = client.get(url).header(USER_AGENT, BROWSER).send().await?;
-
-    Ok(response.error_for_status()?.text().await?)
 }
 
 const fn kind_label<'k>(kind: Kind) -> &'k str {

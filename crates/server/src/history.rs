@@ -32,6 +32,8 @@ pub enum DownloadError {
     Http(#[from] reqwest::Error),
     #[error(transparent)]
     Io(#[from] io::Error),
+    #[error("the answer was empty, as B3's are when it fails or does not list what was asked")]
+    Empty,
 }
 
 #[derive(Debug, thiserror::Error)]
