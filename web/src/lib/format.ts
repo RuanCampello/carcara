@@ -10,6 +10,13 @@ const share = new Intl.NumberFormat("pt-BR", {
   maximumFractionDigits: 1,
 });
 const wholeReais = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
+const roundReais = new Intl.NumberFormat("pt-BR", {
+  style: "currency",
+  currency: "BRL",
+  notation: "compact",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 1,
+});
 const thousands = new Intl.NumberFormat("pt-BR", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
@@ -30,6 +37,9 @@ export const formatWholeShare = wholeShare.format;
 export const formatChange = change.format;
 /** without cents or the symbol, for the labels of a chart */
 export const formatWholeReais = wholeReais.format;
+
+/** turns 150000 into "R$ 150 mil" */
+export const formatRoundReais = roundReais.format;
 
 /** turns 3512 into "3,5" */
 export function formatThousands(amount: number) {

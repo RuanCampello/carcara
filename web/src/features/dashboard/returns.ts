@@ -2,8 +2,8 @@ import type { Snapshot } from "./api";
 
 const DAY = 86_400_000;
 
-/** a month or a quarter by its last day, with what the portfolio earned during it */
-export type Period = { last: Snapshot; change: number };
+/** a month or a quarter by its last day, with what the portfolio and the CDI earned during it */
+export type Period = { last: Snapshot; change: number; cdi: number };
 
 /** the last day of each group of consecutive days, such as those of the same month */
 export function periodsBy(history: Snapshot[], keyOf: (date: string) => string): Period[] {
@@ -13,6 +13,7 @@ export function periodsBy(history: Snapshot[], keyOf: (date: string) => string):
   return lasts.map((last, index) => ({
     last,
     change: last.growth / (index === 0 ? 1 : lasts[index - 1].growth) - 1,
+    cdi: last.cdi / (index === 0 ? 1 : lasts[index - 1].cdi) - 1,
   }));
 }
 
