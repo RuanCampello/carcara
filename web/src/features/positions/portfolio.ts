@@ -1,5 +1,7 @@
 import { hasUnits, type AssetClass, type Holding } from "@/features/positions/api";
 import { colourBySize, type Palette } from "@/features/positions/colours";
+import type { Scores } from "@/features/scores/api";
+import { partsByScore, scoreOf, type Score } from "@/features/scores/score";
 import type { Target } from "@/features/targets/api";
 
 type Summary = {
@@ -18,6 +20,9 @@ export type Position = Summary & {
   quantity: number | null;
   averagePrice: number | null;
   lastPrice: number | null;
+  score: Score | null;
+  /** the share it should have, by its score within its class, or null without targets */
+  ideal: number | null;
 };
 
 type Group = Summary & {
@@ -78,7 +83,11 @@ export const classLabels = Object.fromEntries(
 ) as Record<AssetClass, string>;
 
 /** includes the classes with a target that nothing is held of yet */
-export function buildPortfolio(holdings: Holding[], targets: Target[]): Portfolio {
+export function buildPortfolio(
+  holdings: Holding[],
+  targets: Target[],
+  scores: Scores,
+): Portfolio {
   const total = sum(holdings, ({ value }) => value);
 
   const summarise = (label: string, part: Holding[]): Summary => {
@@ -100,11 +109,13 @@ export function buildPortfolio(holdings: Holding[], targets: Target[]): Portfoli
           .filter((target) => classes.includes(target.class))
           .reduce((total, { percent }) => total + Number(percent), 0) / 100;
 
-  const toPosition = (holding: Holding): Position => ({
+  const toPosition = (holding: Holding, score: Score | null, ideal: number | null): Position => ({
     ...summarise(holding.asset.ticker ?? holding.asset.name, [holding]),
     id: holding.asset.id,
     name: holding.asset.name,
     hasPrice: holding.value !== null,
+    score,
+    ideal,
     ...(hasUnits(holding.asset)
       ? {
           quantity: Number(holding.quantity),
@@ -129,12 +140,19 @@ export function buildPortfolio(holdings: Holding[], targets: Target[]): Portfoli
           subclasses: subclasses
             .map(([assetClass, label, shortLabel]) => {
               const inSubclass = inCategory.filter(({ asset }) => asset.class === assetClass);
+              const scored = inSubclass.map(({ asset }) => scoreOf(asset, scores));
+              const parts = partsByScore(scored);
+              const ideal = idealOf([assetClass]);
               return {
                 ...summarise(label, inSubclass),
                 shortLabel,
-                ideal: idealOf([assetClass]),
+                ideal,
                 class: assetClass,
-                positions: inSubclass.map(toPosition).sort(byValue),
+                positions: inSubclass
+                  .map((holding, index) =>
+                    toPosition(holding, scored[index], ideal === null ? null : ideal * parts[index]),
+                  )
+                  .sort(byValue),
               };
             })
             .filter(({ positions, ideal }) => positions.length > 0 || ideal)

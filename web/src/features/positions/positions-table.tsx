@@ -2,6 +2,8 @@ import { CaretDownIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { Money } from "@/components/money";
 import type { Portfolio, Position } from "@/features/positions/portfolio";
+import { ScoreBar } from "@/features/scores/score-bar";
+import type { Score } from "@/features/scores/score";
 import { formatChange, formatQuantity, formatReais, formatShare } from "@/lib/format";
 import { appearsAfter, useSlidingRows } from "@/lib/sliding-rows";
 
@@ -29,7 +31,7 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
     <div className="overflow-x-auto overflow-y-hidden rounded-10 border border-default bg-card">
       <table
         ref={table}
-        className="w-full min-w-256 table-fixed border-separate border-spacing-0 text-right whitespace-nowrap tabular-nums"
+        className="w-full min-w-280 table-fixed border-separate border-spacing-0 text-right whitespace-nowrap tabular-nums"
       >
         <colgroup>
           <col />
@@ -40,7 +42,8 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
           <col className="w-43" />
           <col className="w-16" />
           <col className="w-16" />
-          <col className="w-26" />
+          <col className="w-22" />
+          <col className="w-28" />
         </colgroup>
         <thead className="h-11 text-caption text-secondary">
           <tr>
@@ -52,7 +55,8 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
             <th className="pl-3 text-left font-normal">Atual e ideal</th>
             <th className="font-normal">Atual</th>
             <th className="font-normal">Ideal</th>
-            <th className="pr-5 font-normal">Retorno</th>
+            <th className="font-normal">Retorno</th>
+            <th className="pr-5 font-normal">Nota</th>
           </tr>
         </thead>
         {categories.map((category) => {
@@ -125,7 +129,8 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
               100%
             </td>
             <td className="text-secondary">{categories[0].ideal === null ? "–" : "100%"}</td>
-            <td className="pr-5">{orDash(portfolio.change, formatChange)}</td>
+            <td>{orDash(portfolio.change, formatChange)}</td>
+            <td />
           </tr>
         </tfoot>
       </table>
@@ -149,22 +154,26 @@ function PositionRow({
       style={appearsAfter(order)}
       className="h-11 *:border-t *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
     >
-      <th title={position.name} className="truncate pl-18 text-left font-normal">
+      <th
+        title={position.name}
+        colSpan={position.quantity === null ? 4 : 1}
+        className="truncate pl-18 text-left font-normal"
+      >
         {position.label}
       </th>
-      <td>
-        {position.quantity === null ? (
-          "–"
-        ) : (
-          <Money mask="••••">{formatQuantity(position.quantity)}</Money>
-        )}
-      </td>
-      <td>{orDash(position.averagePrice, formatReais)}</td>
-      <td>{orDash(position.lastPrice, formatReais)}</td>
+      {position.quantity !== null && (
+        <>
+          <td>
+            <Money mask="••••">{formatQuantity(position.quantity)}</Money>
+          </td>
+          <td>{orDash(position.averagePrice, formatReais)}</td>
+          <td>{orDash(position.lastPrice, formatReais)}</td>
+        </>
+      )}
       {position.hasPrice ? (
         <Figures {...position} scale={scale} colour={colour} level={2} />
       ) : (
-        <td colSpan={5} className="pr-5 text-secondary">
+        <td colSpan={6} className="pr-5 text-secondary">
           Sem cotação
         </td>
       )}
@@ -215,6 +224,7 @@ function Figures({
   share,
   change,
   ideal,
+  score,
   scale,
   colour,
   level,
@@ -222,8 +232,9 @@ function Figures({
   value: number;
   share: number;
   change: number | null;
-  /** left out for assets, whose targets will come from their scores */
-  ideal?: number | null;
+  ideal: number | null;
+  /** only assets have one */
+  score?: Score | null;
   scale: number;
   colour: string;
   level: number;
@@ -239,7 +250,7 @@ function Figures({
       <td className="pl-3">
         <div className="relative h-2.5 rounded-3 bg-track">
           <div style={width(share)} className={`h-full rounded-3 ${GROWS} ${colour}`} />
-          {typeof ideal === "number" && (
+          {ideal !== null && (
             <div style={width(ideal)} className={`absolute -inset-y-1 left-0 min-w-0.5 ${GROWS}`}>
               <div className="ml-auto h-full w-0.5 bg-inverse outline outline-(--bg-card)" />
             </div>
@@ -249,14 +260,22 @@ function Figures({
       <td data-strong={strong || undefined} className="data-strong:font-bold">
         {formatShare(share)}
       </td>
-      <td className="text-secondary">{ideal !== undefined && orDash(ideal, formatShare)}</td>
-      <td className="pr-5">{orDash(change, formatChange)}</td>
+      <td className="text-secondary">{orDash(ideal, formatShare)}</td>
+      <td>{orDash(change, formatChange)}</td>
+      <td className="pr-5">
+        {score && (
+          <span className="inline-flex items-center gap-2">
+            <ScoreBar score={score} className="w-9" />
+            <span className="w-5">{score.value}</span>
+          </span>
+        )}
+      </td>
     </>
   );
 }
 
 /** the longest bar or mark of a level, which the others are drawn in proportion to */
-function largestShare(parts: { share: number; ideal?: number | null }[]) {
+function largestShare(parts: { share: number; ideal: number | null }[]) {
   return Math.max(0, ...parts.map(({ share, ideal }) => Math.max(share, ideal ?? 0)));
 }
 

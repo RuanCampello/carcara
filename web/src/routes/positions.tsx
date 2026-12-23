@@ -5,17 +5,19 @@ import { fetchHoldings } from "@/features/positions/api";
 import { exampleHoldings } from "@/features/positions/example";
 import { buildPortfolio } from "@/features/positions/portfolio";
 import { PositionsTable } from "@/features/positions/positions-table";
+import { fetchScores } from "@/features/scores/api";
 import { fetchTargets } from "@/features/targets/api";
 import { IdealAllocation } from "@/features/targets/ideal-allocation";
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const [holdings, targets] = await Promise.all([
+  const [holdings, targets, scores] = await Promise.all([
     fetchHoldings(request.signal),
     fetchTargets(request.signal),
+    fetchScores(request.signal),
   ]);
   const showExample = import.meta.env.DEV && holdings.length === 0;
   return {
-    portfolio: buildPortfolio(showExample ? exampleHoldings() : holdings, targets),
+    portfolio: buildPortfolio(showExample ? exampleHoldings() : holdings, targets, scores),
     targets,
   };
 }
