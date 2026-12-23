@@ -4,10 +4,15 @@ use super::{
     trades::{self, Created, Trade},
 };
 use axum::{Json, extract::State, http::StatusCode};
-use chrono::NaiveDate;
+use carcara_core::{
+    accrual::{self, Indices, Point, Terms},
+    position::Event,
+};
+use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use sqlx::PgConnection;
+use std::{collections::BTreeMap, fmt};
 
 /// a CDB or alike to register along with the first money put into it
 #[derive(Deserialize)]
@@ -32,6 +37,16 @@ pub struct FixedIncome {
     matures_on: NaiveDate,
     /// what was put in and not redeemed yet, without what it earned
     invested: Decimal,
+}
+
+/// what a registered asset pays, as stored
+#[derive(sqlx::FromRow)]
+struct Stored {
+    asset_id: i64,
+    indexer: String,
+    index_percent: Decimal,
+    fixed_rate: Decimal,
+    matures_on: NaiveDate,
 }
 
 /// how `rate` turns into earnings
@@ -126,6 +141,88 @@ pub async fn create(
     transaction.commit().await?;
 
     Ok((StatusCode::CREATED, Json(Created { id })))
+}
+
+/// what each registered asset among these is worth today, gross of taxes
+/// leaves out those lacking the indices to tell, and sorts the events of the registered ones
+pub async fn values(
+    connection: &mut PgConnection,
+    events: &mut BTreeMap<i64, Vec<Event>>,
+) -> sqlx::Result<BTreeMap<i64, Decimal>> {
+    let registered: Vec<Stored> = sqlx::query_as(
+        "select asset_id, indexer::text, index_percent, fixed_rate, matures_on
+        from fixed_income
+        where asset_id = any($1)",
+    )
+    .bind(events.keys().copied().collect::<Vec<_>>())
+    .fetch_all(&mut *connection)
+    .await?;
+
+    let held: Vec<_> = registered
+        .iter()
+        .filter_map(|stored| {
+            let asset_events = events.get_mut(&stored.asset_id)?;
+            let lots = accrual::lots(asset_events);
+            (!lots.is_empty()).then_some((stored.asset_id, stored.terms()?, lots))
+        })
+        .collect();
+    let Some(since) = held.iter().map(|(_, _, lots)| lots[0].applied_on).min() else {
+        return Ok(BTreeMap::new());
+    };
+    let inflation_since = held
+        .iter()
+        .filter(|(_, terms, _)| matches!(terms.yields, accrual::Yield::Ipca { .. }))
+        .map(|(_, _, lots)| lots[0].applied_on)
+        .min();
+
+    let mut indices = Indices {
+        cdi: points(connection, "cdi", since).await?,
+        ..Indices::default()
+    };
+    if let Some(since) = inflation_since {
+        let month = since.with_day(1).expect("every month has a 1st");
+        indices.ipca = points(connection, "ipca", month).await?;
+    }
+
+    Ok(held
+        .into_iter()
+        .filter_map(|(asset_id, terms, lots)| Some((asset_id, terms.value(&lots, &indices)?)))
+        .collect())
+}
+
+/// the points of an index from a date on, and always its last one
+async fn points(
+    connection: &mut PgConnection,
+    code: &str,
+    since: NaiveDate,
+) -> sqlx::Result<Vec<Point>> {
+    let points: Vec<(NaiveDate, Decimal)> = sqlx::query_as(
+        "select point_on, value
+        from index_point
+        where code = $1
+            and point_on >= least($2, (select max(point_on) from index_point where code = $1))
+        order by point_on",
+    )
+    .bind(code)
+    .bind(since)
+    .fetch_all(connection)
+    .await?;
+
+    Ok(points.into_iter().map(|(on, value)| Point { on, value }).collect())
+}
+
+impl Stored {
+    /// `None` for an indexer that cannot be registered yet
+    fn terms(&self) -> Option<Terms> {
+        let yields = match self.indexer.as_str() {
+            "cdi" => accrual::Yield::Cdi { percent: self.index_percent, spread: self.fixed_rate },
+            "ipca" => accrual::Yield::Ipca { spread: self.fixed_rate },
+            "none" => accrual::Yield::Fixed { rate: self.fixed_rate },
+            _ => return None,
+        };
+
+        Some(Terms { yields, matures_on: self.matures_on })
+    }
 }
 
 impl NewFixedIncome {
