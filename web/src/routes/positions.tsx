@@ -1,23 +1,31 @@
-import type { ReactNode } from "react";
-import { useLoaderData, useRevalidator, type LoaderFunctionArgs } from "react-router";
+import { useLoaderData, type LoaderFunctionArgs } from "react-router";
+import { Notice, RetryButton, Title } from "@/components/page";
 import { AllocationLayers } from "@/features/positions/allocation-layers";
 import { fetchHoldings } from "@/features/positions/api";
 import { exampleHoldings } from "@/features/positions/example";
 import { buildPortfolio } from "@/features/positions/portfolio";
 import { PositionsTable } from "@/features/positions/positions-table";
+import { fetchTargets } from "@/features/targets/api";
+import { IdealAllocation } from "@/features/targets/ideal-allocation";
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const holdings = await fetchHoldings(request.signal);
+  const [holdings, targets] = await Promise.all([
+    fetchHoldings(request.signal),
+    fetchTargets(request.signal),
+  ]);
   const showExample = import.meta.env.DEV && holdings.length === 0;
-  return buildPortfolio(showExample ? exampleHoldings() : holdings);
+  return { portfolio: buildPortfolio(showExample ? exampleHoldings() : holdings), targets };
 }
 
 export function Component() {
-  const portfolio = useLoaderData<typeof loader>();
+  const { portfolio, targets } = useLoaderData<typeof loader>();
 
   return (
     <>
-      <Title />
+      <div className="flex items-center justify-between">
+        <Title>Posições</Title>
+        <IdealAllocation portfolio={portfolio} targets={targets} />
+      </div>
       {portfolio.categories.length === 0 ? (
         <Notice>Nenhuma posição ainda. Suas compras aparecem aqui.</Notice>
       ) : (
@@ -31,34 +39,13 @@ export function Component() {
 }
 
 export function ErrorBoundary() {
-  const { revalidate, state } = useRevalidator();
-
   return (
     <>
-      <Title />
+      <Title>Posições</Title>
       <Notice>
         Não foi possível carregar as posições.
-        <button
-          type="button"
-          disabled={state === "loading"}
-          onClick={revalidate}
-          className="h-11 cursor-pointer rounded-6 border border-strong px-4 font-bold text-primary"
-        >
-          Tentar de novo
-        </button>
+        <RetryButton />
       </Notice>
     </>
-  );
-}
-
-function Title() {
-  return <h1 className="flex h-11 items-center text-title">Posições</h1>;
-}
-
-function Notice({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex flex-col items-center gap-4 rounded-10 border border-default bg-card px-5 py-12 text-secondary">
-      {children}
-    </div>
   );
 }
