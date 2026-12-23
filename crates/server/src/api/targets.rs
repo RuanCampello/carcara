@@ -14,7 +14,7 @@ pub struct Target {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "asset_class", rename_all = "snake_case")]
-enum Class {
+pub enum Class {
     Stock,
     Etf,
     Fii,

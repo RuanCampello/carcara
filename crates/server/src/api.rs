@@ -1,7 +1,9 @@
 mod assets;
 mod fixed_income;
+mod history;
 mod income;
 mod positions;
+mod scores;
 mod targets;
 mod trades;
 
@@ -9,7 +11,7 @@ use axum::{
     Json, Router,
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, put},
+    routing::{get, post, put},
 };
 use carcara_core::position::Oversold;
 use serde_json::json;
@@ -30,6 +32,10 @@ enum Error {
     InvalidFixedIncome(#[from] fixed_income::InvalidFixedIncome),
     #[error(transparent)]
     InvalidTargets(#[from] targets::InvalidTargets),
+    #[error(transparent)]
+    InvalidCriterion(#[from] scores::InvalidCriterion),
+    #[error("criterion {0} does not exist, or not for this asset")]
+    UnknownCriterion(i64),
     #[error("asset {0} does not exist")]
     UnknownAsset(i64),
     #[error("trade {0} does not exist")]
@@ -53,9 +59,15 @@ pub async fn router(pool: PgPool) -> sqlx::Result<Router> {
         .route("/api/fixed-income", get(fixed_income::list).post(fixed_income::create))
         .route("/api/trades", get(trades::list).post(trades::create))
         .route("/api/trades/{id}", put(trades::update).delete(trades::delete))
+        .route("/api/trades/batch", post(trades::create_all))
         .route("/api/positions", get(positions::list))
+        .route("/api/history", get(history::list))
         .route("/api/income", get(income::list))
         .route("/api/targets", get(targets::list).put(targets::replace))
+        .route("/api/scores", get(scores::list))
+        .route("/api/criteria", post(scores::create))
+        .route("/api/criteria/{id}", put(scores::update).delete(scores::archive))
+        .route("/api/criteria/{id}/answers/{asset_id}", put(scores::answer))
         .with_state(Api { db: pool, user_id }))
 }
 
@@ -87,10 +99,13 @@ impl Api {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, message) = match self {
-            Self::UnknownTrade(_) => (StatusCode::NOT_FOUND, self.to_string()),
+            Self::UnknownTrade(_) | Self::UnknownCriterion(_) => {
+                (StatusCode::NOT_FOUND, self.to_string())
+            },
             Self::InvalidTrade(_)
             | Self::InvalidFixedIncome(_)
             | Self::InvalidTargets(_)
+            | Self::InvalidCriterion(_)
             | Self::UnknownAsset(_)
             | Self::Oversold(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
             Self::Inconsistent { .. } | Self::Database(_) => {
@@ -695,21 +710,174 @@ mod tests {
                     pay: Value,
                     per_unit: &str,
                     held: &str,
-                    gross: &str| {
+                    gross: &str,
+                    tax: &str| {
             json!({
                 "asset": { "id": petr4, "ticker": "PETR4", "name": "PETROBRAS", "class": "stock", "product": null },
                 "kind": kind, "record_date": record, "pay_date": pay,
-                "per_unit": per_unit, "quantity": held, "gross": gross,
+                "per_unit": per_unit, "quantity": held, "gross": gross, "tax": tax,
             })
         };
 
         assert_eq!(
             fetch(&router, "/api/income").await,
             json!([
-                paid("dividend", "2026-03-02", Value::Null, "0.25", "120", "30"),
-                paid("jcp", "2026-02-05", json!("2026-04-20"), "0.12345678", "60", "7.4074068"),
-                paid("jcp", "2026-02-05", json!("2026-03-20"), "0.12345678", "60", "7.4074068"),
-                paid("dividend", "2026-01-05", json!("2026-02-20"), "0.5", "100", "50"),
+                paid("dividend", "2026-03-02", Value::Null, "0.25", "120", "30", "0"),
+                paid(
+                    "jcp",
+                    "2026-02-05",
+                    json!("2026-04-20"),
+                    "0.12345678",
+                    "60",
+                    "7.4074068",
+                    "1.29629619"
+                ),
+                paid(
+                    "jcp",
+                    "2026-02-05",
+                    json!("2026-03-20"),
+                    "0.12345678",
+                    "60",
+                    "7.4074068",
+                    "1.29629619"
+                ),
+                paid("dividend", "2026-01-05", json!("2026-02-20"), "0.5", "100", "50", "0"),
+            ])
+        );
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn stores_all_the_trades_of_a_batch_or_none(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let petr4 = asset(&pool, "PETR4", "PETROBRAS").await;
+        let vale3 = asset(&pool, "VALE3", "VALE").await;
+        let buy = |asset_id: i64, quantity: &str| {
+            json!({ "asset_id": asset_id, "side": "buy", "traded_on": "2026-01-05",
+                "quantity": quantity, "price": "10" })
+        };
+        let batch = |trades: Value| send_json(&router, Method::POST, "/api/trades/batch", trades);
+
+        let (status, _) = batch(json!([buy(petr4, "10"), buy(vale3, "0")])).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(fetch(&router, "/api/trades").await, json!([]));
+
+        let (status, _) = batch(json!([buy(petr4, "10"), buy(vale3, "20")])).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(fetch(&router, "/api/trades").await.as_array().unwrap().len(), 2);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn scores_assets_by_the_criteria_of_their_class(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let petr4 = asset(&pool, "PETR4", "PETROBRAS").await;
+        let new = json!([
+            { "class": "stock", "label": " Setor perene ", "weight": 1 },
+            { "class": "stock", "label": "Lucro em 5 anos", "weight": 2 },
+            { "class": "fii", "label": "Muitos imóveis", "weight": 1 },
+        ]);
+        let (status, _) = send_json(&router, Method::POST, "/api/criteria", new).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let criteria = fetch(&router, "/api/scores").await["criteria"].clone();
+        let id = |index: usize| criteria[index]["id"].as_i64().unwrap();
+        assert_eq!(criteria[0]["label"], "Setor perene");
+        let answer = async |criterion: i64, met: bool| {
+            let uri = format!("/api/criteria/{criterion}/answers/{petr4}");
+            send_json(&router, Method::PUT, &uri, json!({ "met": met })).await.0
+        };
+
+        // an answer from before today, which the ones of today replace
+        sqlx::query("insert into answer values ($1, $2, '2026-01-05', true)")
+            .bind(id(0))
+            .bind(petr4)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (criterion, met) in [(0, false), (1, false), (1, true)] {
+            assert_eq!(answer(id(criterion), met).await, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(answer(id(2), true).await, StatusCode::NOT_FOUND, "petr4 is not a fii");
+        assert_eq!(
+            fetch(&router, "/api/scores").await["met"],
+            json!([{ "criterion_id": id(1), "asset_id": petr4 }])
+        );
+
+        let uri = format!("/api/criteria/{}", id(1));
+        let change = |weight: i32| json!({ "label": "Lucro em 10 anos", "weight": weight });
+        let (status, _) = send_json(&router, Method::PUT, &uri, change(11)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (status, _) = send_json(&router, Method::PUT, &uri, change(3)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(fetch(&router, "/api/scores").await["criteria"][1]["weight"], 3);
+
+        let delete = || Request::delete(&uri).body(Body::empty()).unwrap();
+        assert_eq!(send(&router, delete()).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(send(&router, delete()).await.0, StatusCode::NOT_FOUND);
+        let scores = fetch(&router, "/api/scores").await;
+        assert_eq!(scores["criteria"].as_array().unwrap().len(), 2);
+        assert_eq!(scores["met"], json!([]));
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn forgets_a_registered_asset_along_with_its_answers(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        send_json(&router, Method::POST, "/api/fixed-income", new_cdb()).await;
+        let new = json!([{ "class": "fixed_post", "label": "Coberto pelo FGC", "weight": 1 }]);
+        send_json(&router, Method::POST, "/api/criteria", new).await;
+        let criterion = fetch(&router, "/api/scores").await["criteria"][0]["id"].clone();
+        let trade = fetch(&router, "/api/trades").await[0].clone();
+        let uri = format!("/api/criteria/{criterion}/answers/{}", trade["asset"]["id"]);
+        let (status, _) = send_json(&router, Method::PUT, &uri, json!({ "met": true })).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        assert_eq!(remove(&router, &trade["id"]).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(fetch(&router, "/api/scores").await["met"], json!([]));
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn tells_the_past_of_the_portfolio(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        assert_eq!(fetch(&router, "/api/history").await, json!([]));
+
+        let petr4 = asset(&pool, "PETR4", "PETROBRAS").await;
+        for statement in [
+            "insert into quote
+            values ($1, '2026-01-05', 10), ($1, '2026-01-06', 11), ($1, '2026-01-07', 10)",
+            "insert into payout (asset_id, kind, record_date, pay_date, per_unit)
+            values ($1, 'dividend', '2026-01-06', '2026-02-02', 1)",
+        ] {
+            sqlx::query(statement).bind(petr4).execute(&pool).await.unwrap();
+        }
+        sqlx::query(
+            "insert into index_point values
+                ('cdi', '2026-01-05', 0.05), ('cdi', '2026-01-06', 0.05)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        trade(
+            &router,
+            json!({ "asset_id": petr4, "side": "buy", "traded_on": "2026-01-05",
+                "quantity": "100", "price": "8" }),
+        )
+        .await;
+
+        let rounded: Vec<_> = fetch(&router, "/api/history")
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|day| {
+                let round = |key: &str| (day[key].as_f64().unwrap() * 1e6).round() / 1e6;
+                json!([day["on"], round("value"), round("cost"), round("flow"), round("growth"), round("cdi")])
+            })
+            .collect();
+
+        assert_eq!(
+            json!(rounded),
+            json!([
+                ["2026-01-05", 1000.0, 800.0, 800.0, 1.25, 1.0],
+                ["2026-01-06", 1100.0, 800.0, 0.0, 1.375, 1.0005],
+                ["2026-01-07", 1000.0, 800.0, -100.0, 1.375, 1.001],
             ])
         );
     }

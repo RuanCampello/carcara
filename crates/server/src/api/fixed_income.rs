@@ -149,21 +149,13 @@ pub async fn values(
     connection: &mut PgConnection,
     events: &mut BTreeMap<i64, Vec<Event>>,
 ) -> sqlx::Result<BTreeMap<i64, Decimal>> {
-    let registered: Vec<Stored> = sqlx::query_as(
-        "select asset_id, indexer::text, index_percent, fixed_rate, matures_on
-        from fixed_income
-        where asset_id = any($1)",
-    )
-    .bind(events.keys().copied().collect::<Vec<_>>())
-    .fetch_all(&mut *connection)
-    .await?;
-
-    let held: Vec<_> = registered
-        .iter()
-        .filter_map(|stored| {
-            let asset_events = events.get_mut(&stored.asset_id)?;
-            let lots = accrual::lots(asset_events);
-            (!lots.is_empty()).then_some((stored.asset_id, stored.terms()?, lots))
+    let asset_ids: Vec<_> = events.keys().copied().collect();
+    let held: Vec<_> = terms(connection, &asset_ids)
+        .await?
+        .into_iter()
+        .filter_map(|(asset_id, terms)| {
+            let lots = accrual::lots(events.get_mut(&asset_id)?);
+            (!lots.is_empty()).then_some((asset_id, terms, lots))
         })
         .collect();
     let Some(since) = held.iter().map(|(_, _, lots)| lots[0].applied_on).min() else {
@@ -190,8 +182,28 @@ pub async fn values(
         .collect())
 }
 
+/// how each registered asset among these earns
+pub async fn terms(
+    connection: &mut PgConnection,
+    asset_ids: &[i64],
+) -> sqlx::Result<BTreeMap<i64, Terms>> {
+    let registered: Vec<Stored> = sqlx::query_as(
+        "select asset_id, indexer::text, index_percent, fixed_rate, matures_on
+        from fixed_income
+        where asset_id = any($1)",
+    )
+    .bind(asset_ids)
+    .fetch_all(connection)
+    .await?;
+
+    Ok(registered
+        .iter()
+        .filter_map(|stored| Some((stored.asset_id, stored.terms()?)))
+        .collect())
+}
+
 /// the points of an index from a date on, and always its last one
-async fn points(
+pub async fn points(
     connection: &mut PgConnection,
     code: &str,
     since: NaiveDate,

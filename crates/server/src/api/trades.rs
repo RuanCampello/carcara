@@ -106,6 +106,21 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(Created { id })))
 }
 
+/// stores every trade or, if one of them is refused, none
+pub async fn create_all(
+    State(api): State<Api>,
+    Json(trades): Json<Vec<Trade>>,
+) -> Result<StatusCode> {
+    let mut transaction = api.lock().await?;
+    for trade in &trades {
+        trade.insert(&mut transaction, api.user_id).await?;
+    }
+    let assets: Vec<_> = trades.iter().map(|trade| trade.asset_id).collect();
+    commit_covered(transaction, api.user_id, &assets).await?;
+
+    Ok(StatusCode::CREATED)
+}
+
 pub async fn update(
     State(api): State<Api>,
     Path(id): Path<i64>,
@@ -191,8 +206,7 @@ pub async fn events(
     let splits: Vec<Split> = sqlx::query_as(
         "select asset_id, ex_date, numerator, denominator
         from corporate_event
-        where kind in ('split', 'reverse_split')
-            and asset_id in (select asset_id from trade where user_id = $1)
+        where asset_id in (select asset_id from trade where user_id = $1)
             and ($2 is null or asset_id = $2)",
     )
     .bind(user_id)
