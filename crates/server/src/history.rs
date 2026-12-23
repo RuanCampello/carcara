@@ -1,33 +1,62 @@
-use std::{
-    fs::File,
-    io::{BufReader, Write},
-    path::{Path, PathBuf},
-    time::Duration,
-};
-
-use anyhow::Context;
 use carcara_importers::cotahist::{self, AssetClass};
 use chrono::{Datelike, Utc};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use reqwest::Client;
 use sqlx::PgPool;
+use std::{
+    fs::File,
+    io::{self, BufReader, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{fs, io::AsyncWriteExt, task, time};
-use zip::ZipArchive;
+use zip::{ZipArchive, result::ZipError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("could not download {url}: {source}")]
+    Download { url: String, source: DownloadError },
+    #[error("could not import {}: {source}", file.display())]
+    Import { file: PathBuf, source: ImportError },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DownloadError {
+    #[error(transparent)]
+    Http(#[from] reqwest::Error),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Zip(#[from] ZipError),
+    #[error(transparent)]
+    Cotahist(#[from] cotahist::Error),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
 
 const SOURCE: &str = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist";
 const FIRST_YEAR_IN_REAIS: i32 = 1994;
 const PARALLEL_DOWNLOADS: usize = 3;
 const ATTEMPTS: u32 = 5;
 
-/// Loads every COTAHIST year into the database, downloading only the files
-/// missing from `directory`. Running it again adds nothing twice.
-pub async fn load(pool: &PgPool, directory: &Path) -> anyhow::Result<()> {
+/// loads every COTAHIST year into the database, downloading only the files
+/// missing from `directory`
+pub async fn load(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     fs::create_dir_all(directory).await?;
-    // B3 often stalls halfway through a file.
+    // b3 often stalls halfway through a file
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(10))
-        .build()?;
+        .build()
+        .expect("client should not fail");
 
     let files: Vec<PathBuf> = stream::iter(FIRST_YEAR_IN_REAIS..=Utc::now().year())
         .map(|year| download(&client, directory, year))
@@ -35,18 +64,18 @@ pub async fn load(pool: &PgPool, directory: &Path) -> anyhow::Result<()> {
         .try_collect()
         .await?;
 
-    // Oldest first, so that assets end up with their latest name and class.
+    // oldest first, so that assets end up with their latest name and class
     for file in files {
         let added = import(pool, file.clone())
             .await
-            .with_context(|| format!("importing {}", file.display()))?;
+            .map_err(|source| Error::Import { file: file.clone(), source })?;
         println!("{}: {added} quotes added", file.display());
     }
 
     Ok(())
 }
 
-async fn download(client: &Client, directory: &Path, year: i32) -> anyhow::Result<PathBuf> {
+async fn download(client: &Client, directory: &Path, year: i32) -> Result<PathBuf, Error> {
     let name = format!("COTAHIST_A{year}.ZIP");
     let file = directory.join(&name);
     if fs::try_exists(&file).await? {
@@ -56,9 +85,9 @@ async fn download(client: &Client, directory: &Path, year: i32) -> anyhow::Resul
     let url = format!("{SOURCE}/{name}");
     let partial = file.with_extension("part");
     let mut attempt = 1;
-    while let Err(error) = fetch(client, &url, &partial).await {
+    while let Err(source) = fetch(client, &url, &partial).await {
         if attempt == ATTEMPTS {
-            return Err(error.context(format!("downloading {url}")));
+            return Err(Error::Download { url, source });
         }
         time::sleep(Duration::from_secs(2 * u64::from(attempt))).await;
         attempt += 1;
@@ -68,7 +97,7 @@ async fn download(client: &Client, directory: &Path, year: i32) -> anyhow::Resul
     Ok(file)
 }
 
-async fn fetch(client: &Client, url: &str, destination: &Path) -> anyhow::Result<()> {
+async fn fetch(client: &Client, url: &str, destination: &Path) -> Result<(), DownloadError> {
     let mut response = client.get(url).send().await?.error_for_status()?;
     let mut file = fs::File::create(destination).await?;
     while let Some(chunk) = response.chunk().await? {
@@ -79,8 +108,10 @@ async fn fetch(client: &Client, url: &str, destination: &Path) -> anyhow::Result
     Ok(())
 }
 
-async fn import(pool: &PgPool, file: PathBuf) -> anyhow::Result<u64> {
-    let rows = task::spawn_blocking(move || to_csv(&file)).await??;
+async fn import(pool: &PgPool, file: PathBuf) -> Result<u64, ImportError> {
+    let rows = task::spawn_blocking(move || to_csv(&file))
+        .await
+        .expect("parsing should not panic")?;
     let mut transaction = pool.begin().await?;
 
     sqlx::query(
@@ -91,9 +122,7 @@ async fn import(pool: &PgPool, file: PathBuf) -> anyhow::Result<u64> {
     .execute(&mut *transaction)
     .await?;
 
-    let mut copy = transaction
-        .copy_in_raw("copy staging from stdin (format csv)")
-        .await?;
+    let mut copy = transaction.copy_in_raw("copy staging from stdin (format csv)").await?;
     copy.send(rows).await?;
     copy.finish().await?;
 
@@ -126,7 +155,7 @@ async fn import(pool: &PgPool, file: PathBuf) -> anyhow::Result<u64> {
     Ok(added)
 }
 
-fn to_csv(file: &Path) -> anyhow::Result<Vec<u8>> {
+fn to_csv(file: &Path) -> Result<Vec<u8>, ImportError> {
     let mut archive = ZipArchive::new(File::open(file)?)?;
     let records = BufReader::new(archive.by_index(0)?);
     let mut rows = Vec::new();
@@ -147,7 +176,7 @@ fn to_csv(file: &Path) -> anyhow::Result<Vec<u8>> {
     Ok(rows)
 }
 
-const fn class_label(class: AssetClass) -> &'static str {
+const fn class_label<'c>(class: AssetClass) -> &'c str {
     match class {
         AssetClass::Stock => "stock",
         AssetClass::Etf => "etf",
