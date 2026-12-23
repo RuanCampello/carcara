@@ -8,6 +8,7 @@ import {
   SquaresFourIcon,
   TextAlignRightIcon,
 } from "@phosphor-icons/react";
+import { NavLink } from "react-router";
 import carcara from "@/assets/carcara.svg";
 
 const items = [
@@ -31,18 +32,18 @@ export function Sidebar() {
           className="absolute -top-[25.45px] -left-[10.18px] max-w-none"
         />
       </div>
-      <p className="border-b border-default px-5 pt-2.5 pb-3 text-number">Carcará</p>
-      <nav aria-label="Principal" className="flex flex-col gap-0.5 px-3 py-3.5">
+      <p className="border-b border-default px-5 pt-2.5 pb-3 text-number select-none">Carcará</p>
+      <nav aria-label="Principal" className="flex flex-col gap-0.5 p-2.5">
         {items.map(({ label, href, icon: Icon }) => (
-          <a
+          <NavLink
             key={href}
-            href={href}
-            aria-current={window.location.pathname === href ? "page" : undefined}
-            className="group flex h-11 shrink-0 items-center gap-3 rounded-6 px-3 text-secondary aria-[current=page]:bg-raised aria-[current=page]:font-bold aria-[current=page]:text-primary"
+            to={href}
+            end
+            className="group flex h-9 shrink-0 items-center gap-2.5 rounded-6 px-2.5 font-medium text-secondary hover:text-primary aria-[current=page]:bg-raised aria-[current=page]:text-primary transition-colors"
           >
-            <Icon size={20} className="group-aria-[current=page]:text-accent" />
+            <Icon size={20} weight="bold" className="group-aria-[current=page]:text-accent" />
             {label}
-          </a>
+          </NavLink>
         ))}
       </nav>
     </aside>
