@@ -244,13 +244,13 @@ mod tests {
         sqlx::query(
             "with added as (
                 insert into asset (class, ticker, name) values
-                    ('stock', 'PET 3', 'OLD'), ('stock', 'PETR3', 'PETROBRAS'),
+                    ('stock', 'PET 3', 'OLD'), ('stock', 'PET 4', 'OLD'), ('stock', 'PETR3', 'PETROBRAS'),
                     ('stock', 'PETR4', 'PETROBRAS'), ('stock', 'AUAU3', 'PETZ'),
                     ('bdr', 'E1CO34', 'ECOPETROL')
-                returning id, ticker
+                returning id, name
             )
             insert into quote
-            select id, case ticker when 'PET 3' then '2001-01-02' else current_date end, 6.5
+            select id, case name when 'OLD' then '2001-01-02' else current_date end, 6.5
             from added",
         )
         .execute(&pool)
@@ -268,11 +268,43 @@ mod tests {
         assert_eq!(found[0]["last_close"]["price"], "6.5");
         assert_eq!(
             summary(found),
-            expected(&[("PETR3", 4), ("PETR4", 4), ("AUAU3", 4), ("E1CO34", 1)])
+            expected(&[("PETR3", 5), ("PETR4", 5), ("AUAU3", 5), ("PET 3", 5), ("E1CO34", 1)])
         );
         assert_eq!(
             summary(fetch(&router, "/api/assets?query=pet&class=stock").await),
-            expected(&[("PETR3", 4), ("PETR4", 4), ("AUAU3", 4), ("PET 3", 4)])
+            expected(&[("PETR3", 5), ("PETR4", 5), ("AUAU3", 5), ("PET 3", 5), ("PET 4", 5)])
         );
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn ranks_direct_matches_and_forgives_typos(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        for (ticker, name) in [
+            ("AUAU3", "PETZCOBASI"),
+            ("BRST3", "BRISANET"),
+            ("HETA4", "HERCULES"),
+            ("ITUB4", "ITAUUNIBANCO"),
+            ("PETR4", "PETROBRAS"),
+            ("RAIL3", "RUMO S.A."),
+            ("SAPR4", "SANEPAR"),
+            ("VALE3", "VALE"),
+        ] {
+            asset(&pool, ticker, name).await;
+        }
+
+        for (query, expected) in [
+            ("sane", &["SAPR4", "BRST3"][..]),
+            ("peta", &["PETR4", "AUAU3", "HETA4"]),
+            ("petrobraz", &["PETR4"]),
+            ("ita%C3%BA", &["ITUB4"]),
+            ("vael3", &["VALE3", "RAIL3"]),
+            ("xqj", &[]),
+        ] {
+            let found = fetch(&router, &format!("/api/assets?query={query}")).await;
+            let tickers: Vec<_> =
+                found.as_array().unwrap().iter().map(|asset| &asset["ticker"]).collect();
+            assert_eq!(tickers, expected, "{query}");
+        }
+        fetch(&router, &format!("/api/assets?query={}", "a".repeat(300))).await;
     }
 }
