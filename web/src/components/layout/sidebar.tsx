@@ -24,7 +24,7 @@ const items = [
 
 export function Sidebar() {
   return (
-    <aside className="sticky top-0 flex h-dvh w-56 shrink-0 flex-col overflow-y-auto border-r border-default bg-app">
+    <aside className="sticky top-0 flex h-dvh w-56 shrink-0 flex-col overflow-y-auto border-r border-default bg-app select-none">
       <div className="relative h-38 shrink-0 overflow-hidden bg-accent">
         <img
           src={carcara}
