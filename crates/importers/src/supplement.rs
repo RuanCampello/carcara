@@ -1,5 +1,5 @@
 use chrono::{Datelike, NaiveDate, Weekday};
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde::Deserialize;
 use serde_json::Value;
 use std::fmt;
@@ -76,6 +76,11 @@ pub fn splits(answer: &str) -> Result<Vec<Result<Split>>> {
         .collect())
 }
 
+/// the number CVM knows the company of a `GetListedSupplementCompany` answer by
+pub fn cvm_code(answer: &str) -> Result<Option<u32>> {
+    Ok(unwrapped(answer)?[0]["codeCVM"].as_str().and_then(|code| code.parse().ok()))
+}
+
 /// b3 sometimes wraps its json in a json string
 pub(crate) fn unwrapped(answer: &str) -> serde_json::Result<Value> {
     match serde_json::from_str(answer)? {
@@ -116,6 +121,31 @@ fn whole_reciprocal(factor: Decimal) -> Option<i32> {
         .flatten()
 }
 
+fn exact_ratio(value: Decimal) -> Option<(i128, i128)> {
+    let value = value.normalize();
+    let denominator = 10_i128.checked_pow(value.scale())?;
+    let divisor = greatest_common_divisor(value.mantissa(), denominator);
+
+    Some((value.mantissa() / divisor, denominator / divisor))
+}
+
+/// b3 sends 30% as `30,00000002726` and a third as `33,33333333333`, so this looks for the first
+/// continued fraction that rounds to the same percentage with 6 decimals
+fn simplest_ratio(percentage: Decimal) -> Option<(i128, i128)> {
+    const WHOLE: i128 = 100_000_000;
+
+    let millionths = percentage.checked_mul(Decimal::from(1_000_000))?.round().to_i128()?;
+    let (mut dividend, mut divisor) = (millionths, WHOLE);
+    let (mut last, mut ratio) = ((0, 1), (1, 0));
+
+    while (millionths * ratio.1 - WHOLE * ratio.0).abs() * 2 > ratio.1 {
+        let quotient = dividend / divisor;
+        (last, ratio) = (ratio, (quotient * ratio.0 + last.0, quotient * ratio.1 + last.1));
+        (dividend, divisor) = (divisor, dividend % divisor);
+    }
+    Some(ratio)
+}
+
 const fn greatest_common_divisor(mut a: i128, mut b: i128) -> i128 {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -146,27 +176,18 @@ impl Split {
 impl Kind {
     /// the factor of a split or bonus is the percentage of shares added, a reverse split's is the multiplier
     fn ratio(self, factor: Decimal) -> Option<(i32, i32)> {
-        let (value, whole) = match self {
-            Self::Split => (factor.checked_add(Decimal::ONE_HUNDRED)?, 100),
-            // b3 sends 30% as `30,00000002726`
-            Self::Bonus => (factor.round_dp(6).checked_add(Decimal::ONE_HUNDRED)?, 100),
+        let (numerator, denominator) = match self {
+            Self::Split | Self::Bonus => simplest_ratio(factor.checked_add(Decimal::ONE_HUNDRED)?)?,
             Self::ReverseSplit => match whole_reciprocal(factor) {
                 Some(old) => return Some((1, old)),
-                None => (factor, 1),
+                None => exact_ratio(factor)?,
             },
         };
-        let value = value.normalize();
-        let numerator = value.mantissa();
-        let denominator = 10_i128.checked_pow(value.scale())?.checked_mul(whole)?;
         if numerator <= 0 {
             return None;
         }
-        let divisor = greatest_common_divisor(numerator, denominator);
 
-        Some((
-            i32::try_from(numerator / divisor).ok()?,
-            i32::try_from(denominator / divisor).ok()?,
-        ))
+        Some((i32::try_from(numerator).ok()?, i32::try_from(denominator).ok()?))
     }
 }
 
@@ -251,6 +272,12 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_cvm_code() {
+        assert_eq!(cvm_code(r#"[{"codeCVM":"7617"}]"#).unwrap(), Some(7617));
+        assert_eq!(cvm_code("[]").unwrap(), None);
+    }
+
+    #[test]
     fn skips_a_bonus_paid_in_another_class() {
         let bonus = answer(&[("BONIFICACAO", "10,00000000000", "BRITSAACNOR9", "15/04/2024")]);
         let other =
@@ -270,6 +297,17 @@ mod tests {
         ] {
             let parsed = reverse_split(factor).unwrap();
             assert_eq!(parsed, split(3, Kind::ReverseSplit, "2025-06-06", ratio));
+        }
+
+        for (factor, ratio) in [
+            ("33,33333333333", (4, 3)),
+            ("66,66666700000", (5, 3)),
+            ("14,28571428571", (8, 7)),
+            ("4,50000000000", (209, 200)),
+            ("30,00000002726", (13, 10)),
+        ] {
+            let bonus = answer(&[("BONIFICACAO", factor, "BRPETRACNPR6", "25/03/1994")]);
+            assert_eq!(read(&bonus), [split(4, Kind::Bonus, "1994-03-28", ratio)]);
         }
     }
 
