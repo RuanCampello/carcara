@@ -46,8 +46,8 @@ const SLACK: TimeDelta = TimeDelta::days(45);
 pub fn capitals(
     balances: impl BufRead,
     share_counts: impl BufRead,
-    wanted: &[u32],
-) -> Result<BTreeMap<u32, Vec<Capital>>> {
+    wanted: &[i32],
+) -> Result<BTreeMap<i32, Vec<Capital>>> {
     let mut amounts = BTreeMap::new();
     each_record(
         balances,

@@ -1,9 +1,8 @@
-use crate::supplement::{ticker_number, unwrapped};
+use crate::supplement::{BDR, issuer, ticker_number, unwrapped};
 use chrono::NaiveDate;
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::Deserialize;
-use serde_json::Value;
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 /// money paid for each unit of one class of a company's shares, or of a FII
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +21,40 @@ pub struct Payout {
 #[serde(rename_all = "camelCase")]
 struct Issuer {
     cash_dividends: Option<Vec<Dividend>>,
+}
+
+/// a page of a `GetListedCashDividends` answer
+#[derive(Deserialize)]
+struct Page {
+    page: Pages,
+    results: Vec<OldDividend>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pages {
+    total_pages: u32,
+}
+
+/// a row of a `GetListedCashDividends` answer, which does not tell the day of payment
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OldDividend {
+    type_stock: Box<str>,
+    corporate_action: Box<str>,
+    value_cash: Box<str>,
+    /// how many shares the value is for
+    ratio: Box<str>,
+    last_date_prior_ex: Box<str>,
+}
+
+/// everything paid for one unit to who held it on a day, whatever the installments
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Total {
+    pub ticker_number: u8,
+    pub kind: Kind,
+    pub record_date: NaiveDate,
+    pub per_unit: Decimal,
 }
 
 /// a row of a supplement answer
@@ -51,6 +84,8 @@ pub enum Error {
     /// such as a capital restitution, or the interest a company adds to a late payment
     #[error("{0} is neither a dividend, JCP nor FII income")]
     OtherKind(Dividend),
+    #[error("malformed {0:?}")]
+    MalformedOld(OldDividend),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -63,12 +98,7 @@ const NO_DATE: &str = "31/12/9999";
 /// reads the payouts of the last year or so in a `GetListedSupplementCompany` or `GetListedSupplementFunds` answer
 /// those of securities that are not traded, such as receipts, are skipped
 pub fn payouts(answer: &str) -> Result<Vec<Result<Payout>>> {
-    // companies come in a list, a fund may come on its own
-    let issuer = match unwrapped(answer)? {
-        Value::Array(issuers) => issuers.into_iter().next(),
-        issuer => Some(issuer),
-    };
-    let Some(issuer) = issuer else {
+    let Some(issuer) = issuer(answer)? else {
         return Ok(Vec::new());
     };
     let Issuer { cash_dividends } = serde_json::from_value(issuer)?;
@@ -78,14 +108,38 @@ pub fn payouts(answer: &str) -> Result<Vec<Result<Payout>>> {
         .flatten()
         .filter_map(|dividend| {
             let isin = &dividend.isin_code;
-            let (ticker_number, fund) = match isin.get(6..9) {
-                Some("CTF") => (11, true),
-                _ => (ticker_number(isin)?, false),
-            };
+            let fund = isin.get(6..9) == Some("CTF");
+            // bdrs are paid abroad, and what is left after fees and foreign tax is not told
+            let ticker_number = ticker_number(isin).filter(|&number| number != BDR)?;
 
             Some(Payout::from_dividend(ticker_number, fund, dividend))
         })
         .collect())
+}
+
+/// reads one page of the dividends and JCP a company ever paid, and how many pages there are
+/// installments come as equal rows, which is why they must be added up
+pub fn old_payouts(answer: &str) -> Result<(Vec<Total>, u32)> {
+    let Page { page, results } = serde_json::from_value(unwrapped(answer)?)?;
+    let totals = results.into_iter().filter_map(OldDividend::total).collect::<Result<_>>()?;
+
+    Ok((totals, page.total_pages))
+}
+
+pub fn added_up(totals: impl IntoIterator<Item = Total>) -> Vec<Total> {
+    let mut sums = BTreeMap::new();
+    for Total { ticker_number, kind, record_date, per_unit } in totals {
+        *sums.entry((ticker_number, kind, record_date)).or_default() += per_unit;
+    }
+
+    sums.into_iter()
+        .map(|((ticker_number, kind, record_date), per_unit)| Total {
+            ticker_number,
+            kind,
+            record_date,
+            per_unit,
+        })
+        .collect()
 }
 
 /// numbers look like `1.000,50000000000`
@@ -127,6 +181,40 @@ impl Payout {
             pay_date,
             per_unit: rounded(rate),
         })
+    }
+}
+
+impl OldDividend {
+    /// `None` for what is neither a dividend nor JCP, or is of a security that is not traded
+    fn total(self) -> Option<Result<Total>> {
+        let ticker_number = match self.type_stock.trim() {
+            "ON" => 3,
+            "PN" => 4,
+            "PNA" => 5,
+            "PNB" => 6,
+            "PNC" => 7,
+            "PND" => 8,
+            "UNT" => 11,
+            _ => return None,
+        };
+        let kind = match self.corporate_action.trim() {
+            "DIVIDENDO" => Kind::Dividend,
+            "JRS CAP PROPRIO" => Kind::Jcp,
+            _ => return None,
+        };
+        let per_unit = number(&self.value_cash)
+            .zip(number(&self.ratio))
+            .and_then(|(value, units)| value.checked_div(units));
+        let Some((per_unit, record_date)) = per_unit.zip(date(&self.last_date_prior_ex)) else {
+            return Some(Err(Error::MalformedOld(self)));
+        };
+
+        Some(Ok(Total {
+            ticker_number,
+            kind,
+            record_date,
+            per_unit: rounded(per_unit),
+        }))
     }
 }
 
@@ -208,6 +296,38 @@ mod tests {
             skipped[2],
             "REST CAP DIN of 1,25171862845 for BRVIVTACNOR0 held on 22/05/2026 \
             is neither a dividend, JCP nor FII income"
+        );
+    }
+
+    #[test]
+    fn adds_up_the_installments_of_old_payouts() {
+        let row = |stock: &str, action: &str, value: &str, ratio: &str, day: &str| {
+            format!(
+                r#"{{"typeStock":"{stock}","corporateAction":"{action}","valueCash":"{value}","ratio":"{ratio}","lastDatePriorEx":"{day}"}}"#
+            )
+        };
+        let rows = [
+            row("PN", "JRS CAP PROPRIO", "0,10569805", "1", "29/09/2025"),
+            row("PN", "JRS CAP PROPRIO", "0,10569805", "1", "29/09/2025"),
+            row("ON", "DIVIDENDO", "0,2551", "1000", "29/04/1996"),
+            row("PN", "RENDIMENTO", "0,04", "1", "29/03/2004"),
+        ];
+        let answer = format!(r#"{{"page":{{"totalPages":3}},"results":[{}]}}"#, rows.join(","));
+
+        let (totals, pages) = old_payouts(&answer).unwrap();
+        let total = |ticker_number, kind, day: &str, per_unit: &str| Total {
+            ticker_number,
+            kind,
+            record_date: day.parse().unwrap(),
+            per_unit: per_unit.parse().unwrap(),
+        };
+        assert_eq!(pages, 3);
+        assert_eq!(
+            added_up(totals),
+            [
+                total(3, Kind::Dividend, "1996-04-29", "0.0002551"),
+                total(4, Kind::Jcp, "2025-09-29", "0.2113961"),
+            ]
         );
     }
 }

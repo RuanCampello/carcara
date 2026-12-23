@@ -18,7 +18,7 @@ pub struct Split {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Company {
-    stock_dividends: Vec<Event>,
+    stock_dividends: Option<Vec<Event>>,
 }
 
 /// a corporate event as B3 words it
@@ -53,15 +53,20 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// reads the splits, reverse splits and bonuses of a `GetListedSupplementCompany` answer
+/// stands for every BDR, whose isin does not tell between numbers such as 34 and 39
+pub const BDR: u8 = 34;
+
+/// reads the splits, reverse splits and bonuses of a `GetListedSupplementCompany` or `GetListedSupplementFunds` answer
 /// other events and those of securities that are not traded, such as receipts, are skipped
 pub fn splits(answer: &str) -> Result<Vec<Result<Split>>> {
-    let companies: Vec<Company> = serde_json::from_value(unwrapped(answer)?)?;
+    let Some(issuer) = issuer(answer)? else {
+        return Ok(Vec::new());
+    };
+    let Company { stock_dividends } = serde_json::from_value(issuer)?;
 
-    Ok(companies
+    Ok(stock_dividends
         .into_iter()
-        .take(1)
-        .flat_map(|company| company.stock_dividends)
+        .flatten()
         .filter_map(|event| {
             let kind = match &*event.label {
                 "DESDOBRAMENTO" => Kind::Split,
@@ -77,8 +82,18 @@ pub fn splits(answer: &str) -> Result<Vec<Result<Split>>> {
 }
 
 /// the number CVM knows the company of a `GetListedSupplementCompany` answer by
-pub fn cvm_code(answer: &str) -> Result<Option<u32>> {
+pub fn cvm_code(answer: &str) -> Result<Option<i32>> {
     Ok(unwrapped(answer)?[0]["codeCVM"].as_str().and_then(|code| code.parse().ok()))
+}
+
+/// the name `GetListedCashDividends` wants for the company of a `GetListedSupplementCompany` answer
+pub fn trading_name(answer: &str) -> Result<Option<String>> {
+    let answer = unwrapped(answer)?;
+    let name = answer[0]["tradingName"]
+        .as_str()
+        .map(|name| name.trim().replace(['/', '.'], ""));
+
+    Ok(name.filter(|name| !name.is_empty()))
 }
 
 /// b3 sometimes wraps its json in a json string
@@ -89,6 +104,14 @@ pub(crate) fn unwrapped(answer: &str) -> serde_json::Result<Value> {
     }
 }
 
+/// companies come in a list, a fund may come on its own
+pub(crate) fn issuer(answer: &str) -> serde_json::Result<Option<Value>> {
+    Ok(match unwrapped(answer)? {
+        Value::Array(issuers) => issuers.into_iter().next(),
+        issuer => Some(issuer),
+    })
+}
+
 pub(crate) fn ticker_number(isin: &str) -> Option<u8> {
     match isin.get(6..11)? {
         "ACNOR" => Some(3),
@@ -97,7 +120,8 @@ pub(crate) fn ticker_number(isin: &str) -> Option<u8> {
         "ACNPB" => Some(6),
         "ACNPC" => Some(7),
         "ACNPD" => Some(8),
-        unit if unit.starts_with("CDAM") || unit.starts_with("UNT") => Some(11),
+        unit if ["CDAM", "UNT", "CTF"].iter().any(|kind| unit.starts_with(kind)) => Some(11),
+        bdr if bdr.starts_with("BDR") => Some(BDR),
         _ => None,
     }
 }
@@ -275,6 +299,20 @@ mod tests {
     fn reads_the_cvm_code() {
         assert_eq!(cvm_code(r#"[{"codeCVM":"7617"}]"#).unwrap(), Some(7617));
         assert_eq!(cvm_code("[]").unwrap(), None);
+        assert_eq!(
+            trading_name(r#"[{"tradingName":"CIA/SA.      "}]"#).unwrap().as_deref(),
+            Some("CIASA")
+        );
+    }
+
+    #[test]
+    fn reads_the_split_of_a_fund() {
+        let answer = r#"{"code":"SPXI","stockDividends":[{"factor":"700,00000000000",
+            "isinCode":"BRSPXICTF003","assetIssued":"BRSPXICTF003","label":"DESDOBRAMENTO",
+            "lastDatePrior":"21/01/2026"}]}"#;
+
+        assert_eq!(read(answer), [split(11, Kind::Split, "2026-01-22", (8, 1))]);
+        assert_eq!(read(r#"{"code":"BOVA","stockDividends":null}"#), []);
     }
 
     #[test]
