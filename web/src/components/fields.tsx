@@ -48,7 +48,7 @@ export function FieldBox({
   return (
     <label className="flex flex-col gap-1 text-caption text-secondary">
       {label}
-      <span className="flex h-12 items-center gap-1 rounded-6 border border-strong bg-app px-3.5 text-body text-primary focus-within:border-accent">
+      <span className="flex h-10 items-center gap-1 rounded-6 border border-strong bg-app px-3 text-body text-primary focus-within:border-accent">
         {children}
       </span>
       {help}
@@ -66,8 +66,8 @@ export function Field({
     <FieldBox label={label} help={help}>
       {prefix && <span className="text-secondary">{prefix}</span>}
       <input
-        {...input}
         autoComplete="off"
+        {...input}
         className="h-full min-w-0 flex-1 outline-none placeholder:text-secondary"
       />
     </FieldBox>
