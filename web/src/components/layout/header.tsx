@@ -1,11 +1,14 @@
 import { EyeIcon, EyeSlashIcon } from "@phosphor-icons/react";
+import type { ReactNode } from "react";
 
 export function Header({
   valuesHidden,
   onToggleValues,
+  actions,
 }: {
   valuesHidden: boolean;
   onToggleValues: () => void;
+  actions: ReactNode;
 }) {
   const Icon = valuesHidden ? EyeSlashIcon : EyeIcon;
 
@@ -20,6 +23,7 @@ export function Header({
       >
         <Icon size={20} />
       </button>
+      {actions}
     </header>
   );
 }

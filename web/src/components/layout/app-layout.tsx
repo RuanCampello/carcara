@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Outlet } from "react-router";
 import { Header } from "@/components/layout/header";
 import { Sidebar } from "@/components/layout/sidebar";
 
-export function AppLayout() {
+export function AppLayout({ actions }: { actions: ReactNode }) {
   const [valuesHidden, setValuesHidden] = useState(false);
 
   return (
@@ -13,6 +13,7 @@ export function AppLayout() {
         <Header
           valuesHidden={valuesHidden}
           onToggleValues={() => setValuesHidden((hidden) => !hidden)}
+          actions={actions}
         />
         <main className="flex flex-col gap-4 px-6 py-5">
           <Outlet />

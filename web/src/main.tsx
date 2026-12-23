@@ -3,12 +3,13 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { AppLayout } from "./components/layout/app-layout";
+import { NewTransaction } from "./features/transactions/new-transaction";
 import * as positions from "./routes/positions";
 import "./styles/index.css";
 
 const router = createBrowserRouter([
   {
-    Component: AppLayout,
+    element: <AppLayout actions={<NewTransaction />} />,
     HydrateFallback: () => null,
     children: [
       { path: "/positions", ...positions },
