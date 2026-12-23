@@ -4,8 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::fmt;
 
-/// a split or reverse split of one class of a company's shares: every `denominator` units
-/// become `numerator`
+/// a split or reverse split of one class of a company's shares: every `denominator` units become `numerator`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Split {
     /// what follows the company's four letters in the ticker, such as 3 in BBAS3
