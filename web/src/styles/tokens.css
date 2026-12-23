@@ -48,6 +48,8 @@
 
   --border-color-default: var(--border-default);
   --border-color-strong: var(--border-strong);
+  --border-color-primary: var(--text-primary);
+  --border-color-inverse: var(--surface-inverse);
 
   --text-color-primary: var(--text-primary);
   --text-color-secondary: var(--text-secondary);
