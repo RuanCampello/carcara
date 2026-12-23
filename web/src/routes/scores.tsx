@@ -34,7 +34,7 @@ export function Component() {
   const portfolio = buildPortfolio(holdings, targets, { ...scores, met });
   const subclasses = portfolio.categories
     .flatMap((category) => category.subclasses)
-    .filter(({ positions }) => positions.length > 0);
+    .filter(({ class: of, positions }) => positions.length > 0 && !of.startsWith("fixed"));
   const subclass = subclasses.find((subclass) => subclass.class === chosen) ?? subclasses[0];
 
   if (!subclass) {

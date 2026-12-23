@@ -81,10 +81,7 @@ function Empty({ assetClass }: { assetClass: AssetClass }) {
 
   return (
     <div className="flex flex-col items-start gap-3 border-t border-default pt-4 text-secondary">
-      <p>
-        Escreva perguntas de sim ou não. Cada sim soma o peso dela na nota do ativo, e a nota decide
-        quanto ele deve ter na carteira.
-      </p>
+      <p>Perguntas de sim ou não. Cada sim soma na nota do ativo.</p>
       {labels && (
         <button
           type="button"

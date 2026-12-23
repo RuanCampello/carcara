@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import type { Position, Subclass } from "@/features/positions/portfolio";
-import { formatShare, formatWholeShare } from "@/lib/format";
+import { formatShare } from "@/lib/format";
 import { appearsAfter } from "@/lib/sliding-rows";
 import type { Criterion, Scores } from "./api";
 import { ScoreBar } from "./score-bar";
@@ -25,16 +26,10 @@ export function ScoreTable({
   const rank = ({ id }: Position) => (order.includes(id) ? order.indexOf(id) : order.length);
   const positions = [...subclass.positions].sort((a, b) => rank(a) - rank(b));
   const yes = new Set(met.map(({ criterion_id, asset_id }) => `${criterion_id} ${asset_id}`));
-  const max = criteria.reduce((total, { weight }) => total + weight, 0);
 
   return (
     <section className="min-w-0 flex-1 rounded-10 border border-default bg-card p-5">
-      <header className="flex h-5.5 items-center justify-between">
-        <h2 className="text-section">{subclass.label} por critério</h2>
-        {max > 0 && (
-          <p className="text-caption text-secondary">Nota de 0 a {max}, o total dos seus critérios</p>
-        )}
-      </header>
+      <h2 className="text-section">{subclass.label} por critério</h2>
       <div className="overflow-x-auto pt-3">
         <table className="w-full border-separate border-spacing-0 whitespace-nowrap tabular-nums">
           <thead className="text-caption text-secondary">
@@ -94,18 +89,13 @@ export function ScoreTable({
           </tbody>
         </table>
       </div>
-      <p className="pt-4 text-secondary">{explainIdeal(subclass)}</p>
+      {subclass.ideal === null && (
+        <Link to="/positions" className="mt-4 inline-block font-medium text-accent">
+          Definir a alocação ideal
+        </Link>
+      )}
     </section>
   );
-}
-
-function explainIdeal({ label, ideal, positions }: Subclass) {
-  if (positions.length === 0) return "Você ainda não tem ativos desta classe.";
-  if (ideal === null) return "Para ver o ideal de cada ativo, defina a alocação ideal em Posições.";
-  const within = `dentro dos ${formatWholeShare(ideal)} de ${label}`;
-  return positions.some(({ score }) => score?.value)
-    ? `O ideal de cada ativo é a parte dele na soma das notas, ${within}.`
-    : `Enquanto não há notas, o ideal é igual para todos, ${within}.`;
 }
 
 function byScore(a: Position, b: Position) {
