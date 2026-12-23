@@ -24,7 +24,7 @@ export function AllocationLayers({ portfolio }: { portfolio: Portfolio }) {
         <h2 className="text-section">Alocação em camadas</h2>
         <p className="text-caption text-secondary">Classe, subclasse e ativo</p>
       </header>
-      <div data-layers className="relative flex gap-[3px]" onPointerLeave={() => setActive(null)}>
+      <div data-layers className="relative flex gap-[3px] select-none cursor-crosshair" onPointerLeave={() => setActive(null)}>
         {active && <Tooltip {...active.slice} anchor={active.anchor} />}
         {portfolio.categories.filter(hasValue).map((category) => (
           <Column key={category.label} slice={category}>
