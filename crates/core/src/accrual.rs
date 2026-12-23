@@ -49,27 +49,31 @@ const BUSINESS_DAYS_IN_A_YEAR: Decimal = Decimal::from_parts(252, 0, 0, false, 0
 pub fn lots(events: &mut [Event]) -> VecDeque<Lot> {
     events.sort_by_key(|event| (event.on, event.change.precedence()));
 
-    let mut lots = VecDeque::<Lot>::new();
-    for &mut Event { on, change } in events {
-        match change {
-            Change::Buy { quantity, .. } => {
-                lots.push_back(Lot { applied_on: on, principal: quantity });
-            },
-            Change::Sell { quantity: mut redeemed } => {
-                while let Some(oldest) = lots.front_mut() {
-                    if oldest.principal > redeemed {
-                        oldest.principal -= redeemed;
-                        break;
-                    }
-                    redeemed -= oldest.principal;
-                    lots.pop_front();
-                }
-            },
-            Change::Split { .. } => unreachable!("fixed income is never split"),
-        }
+    let mut lots = VecDeque::new();
+    for &mut event in events {
+        apply(&mut lots, event);
     }
 
     lots
+}
+
+pub(crate) fn apply(lots: &mut VecDeque<Lot>, Event { on, change }: Event) {
+    match change {
+        Change::Buy { quantity, .. } => {
+            lots.push_back(Lot { applied_on: on, principal: quantity });
+        },
+        Change::Sell { quantity: mut redeemed } => {
+            while let Some(oldest) = lots.front_mut() {
+                if oldest.principal > redeemed {
+                    oldest.principal -= redeemed;
+                    break;
+                }
+                redeemed -= oldest.principal;
+                lots.pop_front();
+            }
+        },
+        Change::Split { .. } => unreachable!("fixed income is never split"),
+    }
 }
 
 impl Terms {

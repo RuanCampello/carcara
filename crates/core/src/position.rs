@@ -70,7 +70,7 @@ impl Position {
         self.cost.checked_div(self.quantity)
     }
 
-    fn apply(&mut self, Event { on, change }: Event) -> Result<(), Oversold> {
+    pub(crate) fn apply(&mut self, Event { on, change }: Event) -> Result<(), Oversold> {
         Ok(match change {
             Change::Split { numerator, denominator } => {
                 self.quantity = self.quantity * Decimal::from(numerator.get())
