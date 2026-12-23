@@ -1,10 +1,14 @@
-use super::{Api, Error, Result};
-use axum::{Json, extract::State, http::StatusCode};
+use super::{Api, Error, Result, assets::Asset};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
 use carcara_core::position::{Change, Event, Position};
 use chrono::{NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use std::{collections::BTreeMap, num::NonZeroU32};
 
 /// a buy or a sell of one asset, as sent by the user and as stored
@@ -24,6 +28,20 @@ pub struct Created {
     id: i64,
 }
 
+/// a stored trade along with what was traded
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Listed {
+    #[sqlx(rename = "trade_id")]
+    id: i64,
+    #[sqlx(flatten)]
+    asset: Asset,
+    side: Side,
+    traded_on: NaiveDate,
+    quantity: Decimal,
+    price: Decimal,
+    fees: Decimal,
+}
+
 /// a split or reverse split: every `denominator` units become `numerator`
 #[derive(sqlx::FromRow)]
 struct Split {
@@ -33,7 +51,7 @@ struct Split {
     denominator: i32,
 }
 
-#[derive(Clone, Copy, Deserialize, sqlx::Type)]
+#[derive(Clone, Copy, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "trade_side", rename_all = "snake_case")]
 enum Side {
@@ -58,19 +76,31 @@ pub enum InvalidTrade {
 const QUANTITY_LIMIT: u64 = 10_000_000_000;
 const PRICE_LIMIT: u64 = 100_000_000;
 
+pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Listed>>> {
+    let trades = sqlx::query_as(
+        "select trade.id as trade_id, asset.id, ticker, name, class::text, side, traded_on,
+            trim_scale(quantity) as quantity, trim_scale(price) as price,
+            trim_scale(fees) as fees
+        from trade
+        join asset on asset.id = asset_id
+        where trade.user_id = $1
+        order by traded_on desc, trade.id desc",
+    )
+    .bind(api.user_id)
+    .fetch_all(&api.db)
+    .await?;
+
+    Ok(Json(trades))
+}
+
 pub async fn create(
     State(api): State<Api>,
     Json(trade): Json<Trade>,
 ) -> Result<(StatusCode, Json<Created>)> {
     trade.validate()?;
 
-    let mut transaction = api.db.begin().await?;
     // two sales at once could each fit the position but not both together
-    sqlx::query("select from users where id = $1 for update")
-        .bind(api.user_id)
-        .execute(&mut *transaction)
-        .await?;
-
+    let mut transaction = api.lock().await?;
     let id = sqlx::query_scalar(
         "insert into trade (user_id, asset_id, side, traded_on, quantity, price, fees)
         select $1, id, $3, $4, $5, $6, $7
@@ -89,12 +119,65 @@ pub async fn create(
     .await?
     .ok_or(Error::UnknownAsset(trade.asset_id))?;
 
-    for events in events(&mut transaction, api.user_id, Some(trade.asset_id)).await?.into_values() {
-        Position::from_events(events)?;
-    }
-    transaction.commit().await?;
+    commit_covered(transaction, api.user_id, &[trade.asset_id]).await?;
 
     Ok((StatusCode::CREATED, Json(Created { id })))
+}
+
+pub async fn update(
+    State(api): State<Api>,
+    Path(id): Path<i64>,
+    Json(trade): Json<Trade>,
+) -> Result<StatusCode> {
+    trade.validate()?;
+
+    let mut transaction = api.lock().await?;
+    let old_asset_id =
+        sqlx::query_scalar("select asset_id from trade where id = $1 and user_id = $2")
+            .bind(id)
+            .bind(api.user_id)
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or(Error::UnknownTrade(id))?;
+
+    let updated = sqlx::query(
+        "update trade
+        set asset_id = asset.id, side = $3, traded_on = $4, quantity = $5, price = $6, fees = $7
+        from asset
+        where trade.id = $8 and asset.id = $2 and (asset.user_id is null or asset.user_id = $1)",
+    )
+    .bind(api.user_id)
+    .bind(trade.asset_id)
+    .bind(trade.side)
+    .bind(trade.traded_on)
+    .bind(trade.quantity)
+    .bind(trade.price)
+    .bind(trade.fees)
+    .bind(id)
+    .execute(&mut *transaction)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(Error::UnknownAsset(trade.asset_id));
+    }
+
+    commit_covered(transaction, api.user_id, &[old_asset_id, trade.asset_id]).await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn delete(State(api): State<Api>, Path(id): Path<i64>) -> Result<StatusCode> {
+    let mut transaction = api.lock().await?;
+    let asset_id =
+        sqlx::query_scalar("delete from trade where id = $1 and user_id = $2 returning asset_id")
+            .bind(id)
+            .bind(api.user_id)
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or(Error::UnknownTrade(id))?;
+
+    commit_covered(transaction, api.user_id, &[asset_id]).await?;
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// the trades and splits of each asset the user has traded, or of one asset
@@ -133,6 +216,22 @@ pub async fn events(
     }
 
     Ok(events)
+}
+
+/// commits only if none of these assets is left sold below zero on any date
+async fn commit_covered(
+    mut transaction: Transaction<'static, Postgres>,
+    user_id: i64,
+    asset_ids: &[i64],
+) -> Result<()> {
+    for &asset_id in asset_ids {
+        for events in events(&mut transaction, user_id, Some(asset_id)).await?.into_values() {
+            Position::from_events(events)?;
+        }
+    }
+    transaction.commit().await?;
+
+    Ok(())
 }
 
 #[inline]

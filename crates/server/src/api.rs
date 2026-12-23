@@ -1,16 +1,17 @@
 mod assets;
 mod positions;
+mod targets;
 mod trades;
 
 use axum::{
     Json, Router,
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, put},
 };
 use carcara_core::position::Oversold;
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 
 /// what every route needs: the database and whose data to use
 #[derive(Clone)]
@@ -23,8 +24,12 @@ struct Api {
 enum Error {
     #[error(transparent)]
     InvalidTrade(#[from] trades::InvalidTrade),
+    #[error(transparent)]
+    InvalidTargets(#[from] targets::InvalidTargets),
     #[error("asset {0} does not exist")]
     UnknownAsset(i64),
+    #[error("trade {0} does not exist")]
+    UnknownTrade(i64),
     #[error(transparent)]
     Oversold(#[from] Oversold),
     /// trades are checked before they are stored, so this is a bug or a later correction
@@ -41,8 +46,10 @@ pub async fn router(pool: PgPool) -> sqlx::Result<Router> {
 
     Ok(Router::new()
         .route("/api/assets", get(assets::search))
-        .route("/api/trades", post(trades::create))
+        .route("/api/trades", get(trades::list).post(trades::create))
+        .route("/api/trades/{id}", put(trades::update).delete(trades::delete))
         .route("/api/positions", get(positions::list))
+        .route("/api/targets", get(targets::list).put(targets::replace))
         .with_state(Api { db: pool, user_id }))
 }
 
@@ -58,12 +65,27 @@ async fn local_user(pool: &PgPool) -> sqlx::Result<i64> {
     .await
 }
 
+impl Api {
+    /// a transaction that holds back every other change to the user's trades and targets
+    async fn lock(&self) -> sqlx::Result<Transaction<'static, Postgres>> {
+        let mut transaction = self.db.begin().await?;
+        sqlx::query("select from users where id = $1 for update")
+            .bind(self.user_id)
+            .execute(&mut *transaction)
+            .await?;
+
+        Ok(transaction)
+    }
+}
+
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, message) = match self {
-            Self::InvalidTrade(_) | Self::UnknownAsset(_) | Self::Oversold(_) => {
-                (StatusCode::UNPROCESSABLE_ENTITY, self.to_string())
-            },
+            Self::UnknownTrade(_) => (StatusCode::NOT_FOUND, self.to_string()),
+            Self::InvalidTrade(_)
+            | Self::InvalidTargets(_)
+            | Self::UnknownAsset(_)
+            | Self::Oversold(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
             Self::Inconsistent { .. } | Self::Database(_) => {
                 eprintln!("{self}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_owned())
@@ -78,7 +100,7 @@ impl IntoResponse for Error {
 mod tests {
     use axum::{
         body::{Body, to_bytes},
-        http::{Request, header::CONTENT_TYPE},
+        http::{Method, Request, header::CONTENT_TYPE},
     };
     use serde_json::Value;
     use tower::ServiceExt;
@@ -89,7 +111,9 @@ mod tests {
         let response = router.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&body).unwrap())
+        let body =
+            serde_json::from_slice(&body).unwrap_or_else(|_| String::from_utf8_lossy(&body).into());
+        (status, body)
     }
 
     async fn fetch(router: &Router, uri: &str) -> Value {
@@ -98,11 +122,31 @@ mod tests {
         body
     }
 
-    async fn trade(router: &Router, trade: Value) -> (StatusCode, Value) {
-        let request = Request::post("/api/trades")
+    async fn send_json(
+        router: &Router,
+        method: Method,
+        uri: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
             .header(CONTENT_TYPE, "application/json")
-            .body(Body::from(trade.to_string()))
+            .body(Body::from(body.to_string()))
             .unwrap();
+        send(router, request).await
+    }
+
+    async fn trade(router: &Router, trade: Value) -> (StatusCode, Value) {
+        send_json(router, Method::POST, "/api/trades", trade).await
+    }
+
+    async fn edit(router: &Router, id: &Value, trade: Value) -> (StatusCode, Value) {
+        send_json(router, Method::PUT, &format!("/api/trades/{id}"), trade).await
+    }
+
+    async fn remove(router: &Router, id: &Value) -> (StatusCode, Value) {
+        let request = Request::delete(format!("/api/trades/{id}")).body(Body::empty()).unwrap();
         send(router, request).await
     }
 
@@ -306,5 +350,192 @@ mod tests {
             assert_eq!(tickers, expected, "{query}");
         }
         fetch(&router, &format!("/api/assets?query={}", "a".repeat(300))).await;
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn lists_edits_and_deletes_trades(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let petr4 = asset(&pool, "PETR4", "PETROBRAS").await;
+        let new = |side: &str, on: &str, quantity: &str| {
+            json!({ "asset_id": petr4, "side": side, "traded_on": on,
+                "quantity": quantity, "price": "10.50" })
+        };
+        let buy = trade(&router, new("buy", "2026-01-05", "100")).await.1["id"].clone();
+        let sell = trade(&router, new("sell", "2026-02-05", "40")).await.1["id"].clone();
+        let later = trade(&router, new("buy", "2026-01-05", "1")).await.1["id"].clone();
+        sqlx::query(
+            "with added as (
+                insert into import (user_id, source, filename)
+                select id, 'b3', 'trades.xlsx' from users returning id
+            )
+            update trade set import_id = added.id, fingerprint = 'first'
+            from added where trade.id = $1",
+        )
+        .bind(buy.as_i64())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let listed = |id: &Value, side: &str, on: &str, quantity: &str, price: &str, fees: &str| {
+            json!({
+                "id": id,
+                "asset": { "id": petr4, "ticker": "PETR4", "name": "PETROBRAS", "class": "stock" },
+                "side": side, "traded_on": on, "quantity": quantity, "price": price, "fees": fees,
+            })
+        };
+
+        assert_eq!(
+            fetch(&router, "/api/trades").await,
+            json!([
+                listed(&sell, "sell", "2026-02-05", "40", "10.5", "0"),
+                listed(&later, "buy", "2026-01-05", "1", "10.5", "0"),
+                listed(&buy, "buy", "2026-01-05", "100", "10.5", "0"),
+            ])
+        );
+
+        let mut edited = new("buy", "2026-03-05", "50");
+        edited["fees"] = json!("1.20");
+        assert_eq!(edit(&router, &buy, edited).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        let mut edited = new("buy", "2026-01-02", "50");
+        edited["fees"] = json!("1.20");
+        assert_eq!(edit(&router, &buy, edited).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(
+            fetch(&router, "/api/trades").await[2],
+            listed(&buy, "buy", "2026-01-02", "50", "10.5", "1.2")
+        );
+        let kept: (bool, String) =
+            sqlx::query_as("select import_id is not null, fingerprint from trade where id = $1")
+                .bind(buy.as_i64())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(kept, (true, "first".to_owned()));
+
+        assert_eq!(remove(&router, &sell).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(fetch(&router, "/api/trades").await.as_array().unwrap().len(), 2);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn keeps_positions_covered_when_trades_change(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let petr4 = asset(&pool, "PETR4", "PETROBRAS").await;
+        let vale3 = asset(&pool, "VALE3", "VALE").await;
+        let new = |asset_id: i64, side: &str, on: &str| {
+            json!({ "asset_id": asset_id, "side": side, "traded_on": on,
+                "quantity": "10", "price": "10" })
+        };
+        let buy = trade(&router, new(petr4, "buy", "2026-01-05")).await.1["id"].clone();
+        trade(&router, new(petr4, "sell", "2026-02-05")).await;
+        let before = fetch(&router, "/api/trades").await;
+
+        for (status, body) in [
+            remove(&router, &buy).await,
+            edit(&router, &buy, new(vale3, "buy", "2026-01-05")).await,
+        ] {
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(body["error"], "sold 10 units on 2026-02-05 while holding 0");
+        }
+        let (status, _) = edit(&router, &buy, new(vale3, "sell", "2026-01-05")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (status, body) = edit(&router, &buy, new(vale3 + 1, "buy", "2026-01-05")).await;
+        assert_eq!(body["error"], format!("asset {} does not exist", vale3 + 1), "{status}");
+        assert_eq!(fetch(&router, "/api/trades").await, before);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn hides_missing_and_foreign_trades(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let petr4 = asset(&pool, "PETR4", "PETROBRAS").await;
+        let foreign: i64 = sqlx::query_scalar(
+            "with other as (
+                insert into users (name, email, password_hash)
+                values ('Other', 'other', '') returning id
+            )
+            insert into trade (user_id, asset_id, side, traded_on, quantity, price)
+            select id, $1, 'buy', '2026-01-05', 1, 10 from other
+            returning id",
+        )
+        .bind(petr4)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let new = json!({ "asset_id": petr4, "side": "buy", "traded_on": "2026-01-05",
+            "quantity": "2", "price": "10" });
+
+        for id in [foreign, foreign + 1] {
+            for (status, body) in
+                [edit(&router, &json!(id), new.clone()).await, remove(&router, &json!(id)).await]
+            {
+                assert_eq!(status, StatusCode::NOT_FOUND);
+                assert_eq!(body["error"], format!("trade {id} does not exist"));
+            }
+        }
+        assert_eq!(fetch(&router, "/api/trades").await, json!([]));
+        let untouched: i64 =
+            sqlx::query_scalar("select count(*) from trade where id = $1 and quantity = 1")
+                .bind(foreign)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(untouched, 1);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn replaces_the_targets(pool: PgPool) {
+        let router = router(pool).await.unwrap();
+        assert_eq!(fetch(&router, "/api/targets").await, json!([]));
+
+        let first = json!([
+            { "class": "crypto", "percent": "7.25" },
+            { "class": "stock", "percent": "42.50" },
+            { "class": "fixed_post", "percent": "50.25" },
+        ]);
+        let (status, body) = send_json(&router, Method::PUT, "/api/targets", first).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert_eq!(
+            fetch(&router, "/api/targets").await,
+            json!([
+                { "class": "stock", "percent": "42.5" },
+                { "class": "fixed_post", "percent": "50.25" },
+                { "class": "crypto", "percent": "7.25" },
+            ])
+        );
+
+        let second = json!([
+            { "class": "etf", "percent": "0" },
+            { "class": "fii", "percent": "100" },
+        ]);
+        for targets in [second, json!([])] {
+            let (status, body) =
+                send_json(&router, Method::PUT, "/api/targets", targets.clone()).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+            assert_eq!(fetch(&router, "/api/targets").await, targets);
+        }
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn refuses_invalid_targets(pool: PgPool) {
+        let router = router(pool).await.unwrap();
+        let kept = json!([{ "class": "stock", "percent": "100" }]);
+        send_json(&router, Method::PUT, "/api/targets", kept.clone()).await;
+
+        for targets in [
+            &[("fii", "99.99")][..],
+            &[("fii", "60"), ("etf", "60")],
+            &[("fii", "0")],
+            &[("fii", "101")],
+            &[("fii", "-1"), ("etf", "100"), ("bdr", "1")],
+            &[("fii", "99.995"), ("etf", "0.005")],
+            &[("fii", "50"), ("fii", "50")],
+            &[("gold", "100")],
+        ] {
+            let targets: Vec<_> = targets
+                .iter()
+                .map(|(class, percent)| json!({ "class": class, "percent": percent }))
+                .collect();
+            let (status, body) =
+                send_json(&router, Method::PUT, "/api/targets", json!(targets)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{targets:?} {body}");
+        }
+        assert_eq!(fetch(&router, "/api/targets").await, kept);
     }
 }
