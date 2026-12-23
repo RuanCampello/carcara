@@ -252,7 +252,7 @@ function Figures({
           <div style={width(share)} className={`h-full rounded-3 ${GROWS} ${colour}`} />
           {ideal !== null && (
             <div style={width(ideal)} className={`absolute -inset-y-1 left-0 min-w-0.5 ${GROWS}`}>
-              <div className="ml-auto h-full w-0.5 bg-inverse outline outline-(--bg-card)" />
+              <div className="ml-auto h-full w-0 border-l-2 border-inverse outline outline-(--bg-card)" />
             </div>
           )}
         </div>
