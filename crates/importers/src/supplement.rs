@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::fmt;
 
-/// a split or reverse split of one class of a company's shares: every `denominator` units become `numerator`
+/// an event that changes how many shares of one class there are: every `denominator` units become `numerator`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Split {
     /// what follows the company's four letters in the ticker, such as 3 in BBAS3
@@ -28,6 +28,8 @@ pub struct Event {
     label: Box<str>,
     factor: Box<str>,
     isin_code: Box<str>,
+    /// what holders are given, which for a bonus may be another class of shares
+    asset_issued: Box<str>,
     last_date_prior: Box<str>,
 }
 
@@ -35,6 +37,8 @@ pub struct Event {
 pub enum Kind {
     Split,
     ReverseSplit,
+    /// new shares given for free, in the same class
+    Bonus,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -49,7 +53,7 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// reads the splits and reverse splits of a `GetListedSupplementCompany` answer
+/// reads the splits, reverse splits and bonuses of a `GetListedSupplementCompany` answer
 /// other events and those of securities that are not traded, such as receipts, are skipped
 pub fn splits(answer: &str) -> Result<Vec<Result<Split>>> {
     let companies: Vec<Company> = serde_json::from_value(unwrapped(answer)?)?;
@@ -62,6 +66,7 @@ pub fn splits(answer: &str) -> Result<Vec<Result<Split>>> {
             let kind = match &*event.label {
                 "DESDOBRAMENTO" => Kind::Split,
                 "GRUPAMENTO" => Kind::ReverseSplit,
+                "BONIFICACAO" if event.asset_issued == event.isin_code => Kind::Bonus,
                 _ => return None,
             };
             let ticker_number = ticker_number(&event.isin_code)?;
@@ -139,10 +144,12 @@ impl Split {
 }
 
 impl Kind {
-    /// a split's factor is the percentage of shares added, a reverse split's is the multiplier
+    /// the factor of a split or bonus is the percentage of shares added, a reverse split's is the multiplier
     fn ratio(self, factor: Decimal) -> Option<(i32, i32)> {
         let (value, whole) = match self {
             Self::Split => (factor.checked_add(Decimal::ONE_HUNDRED)?, 100),
+            // b3 sends 30% as `30,00000002726`
+            Self::Bonus => (factor.round_dp(6).checked_add(Decimal::ONE_HUNDRED)?, 100),
             Self::ReverseSplit => match whole_reciprocal(factor) {
                 Some(old) => return Some((1, old)),
                 None => (factor, 1),
@@ -165,7 +172,7 @@ impl Kind {
 
 impl fmt::Display for Event {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { label, factor, isin_code, last_date_prior } = self;
+        let Self { label, factor, isin_code, last_date_prior, .. } = self;
 
         write!(formatter, "{label} of {isin_code} after {last_date_prior} with factor {factor}")
     }
@@ -180,7 +187,7 @@ mod tests {
             .iter()
             .map(|(label, factor, isin, day)| {
                 format!(
-                    r#"{{"factor":"{factor}","isinCode":"{isin}","label":"{label}","lastDatePrior":"{day}"}}"#
+                    r#"{{"factor":"{factor}","isinCode":"{isin}","assetIssued":"{isin}","label":"{label}","lastDatePrior":"{day}"}}"#
                 )
             })
             .collect();
@@ -216,7 +223,7 @@ mod tests {
             ("DESDOBRAMENTO", "100,00000000000", "BRBBASACNOR3", "15/04/2024"),
             ("GRUPAMENTO", "0,10000000000", "BRMGLUACNOR2", "24/05/2024"),
             ("GRUPAMENTO", "0,00100000000", "BRBBASN01OR7", "23/01/2004"),
-            ("BONIFICACAO", "20,00000000000", "BRBBASACNOR3", "17/06/1996"),
+            ("BONIFICACAO", "30,00000002726", "BRCMIGACNPR3", "29/04/2024"),
             ("DESDOBRAMENTO", "4.900,00000000000", "BRBBDCACNPR8", "08/06/2009"),
             ("DESDOBRAMENTO", "400,00000000000", "BRKLBNCDAM18", "24/03/2014"),
             ("DESDOBRAMENTO", "300,00000000000", "BRBPACUNT006", "30/06/2021"),
@@ -227,6 +234,7 @@ mod tests {
             [
                 split(3, Kind::Split, "2024-04-16", (2, 1)),
                 split(3, Kind::ReverseSplit, "2024-05-27", (1, 10)),
+                split(4, Kind::Bonus, "2024-04-30", (13, 10)),
                 split(4, Kind::Split, "2009-06-09", (50, 1)),
                 split(11, Kind::Split, "2014-03-25", (5, 1)),
                 split(11, Kind::Split, "2021-07-01", (4, 1)),
@@ -240,6 +248,16 @@ mod tests {
         let wrapped = serde_json::to_string(&answer).unwrap();
 
         assert_eq!(read(&wrapped), [split(4, Kind::Split, "2024-04-16", (3, 2))]);
+    }
+
+    #[test]
+    fn skips_a_bonus_paid_in_another_class() {
+        let bonus = answer(&[("BONIFICACAO", "10,00000000000", "BRITSAACNOR9", "15/04/2024")]);
+        let other =
+            bonus.replace(r#""assetIssued":"BRITSAACNOR9""#, r#""assetIssued":"BRITSAACNPR7""#);
+
+        assert_eq!(read(&bonus), [split(3, Kind::Bonus, "2024-04-16", (11, 10))]);
+        assert_eq!(read(&other), []);
     }
 
     #[test]

@@ -18,7 +18,7 @@ pub enum Error {
 
 const METHOD: &str = "listedCompaniesProxy/CompanyCall/GetListedSupplementCompany";
 
-/// stores the splits and reverse splits of every share that has been traded
+/// stores the splits, reverse splits and bonuses of every share that has been traded
 pub async fn update(pool: &PgPool) -> Result<(), Error> {
     let traded: Vec<(i64, String)> = sqlx::query_as(
         "select id, ticker from asset
@@ -83,5 +83,6 @@ const fn kind_label<'k>(kind: Kind) -> &'k str {
     match kind {
         Kind::Split => "split",
         Kind::ReverseSplit => "reverse_split",
+        Kind::Bonus => "bonus",
     }
 }
