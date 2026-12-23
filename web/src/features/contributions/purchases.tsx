@@ -252,7 +252,7 @@ function PurchaseRow({
   return (
     <tr
       style={appearsAfter(order)}
-      className="h-17 not-last:*:border-b *:border-default motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
+      className="*:border-default *:py-3 not-last:*:border-b last:*:pb-0 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
     >
       <th className="pr-4 font-normal">
         <span className="flex items-center gap-3">
