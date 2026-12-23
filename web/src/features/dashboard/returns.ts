@@ -5,6 +5,12 @@ const DAY = 86_400_000;
 /** a month or a quarter by its last day, with what the portfolio and the CDI earned during it */
 export type Period = { last: Snapshot; change: number; cdi: number };
 
+/** the day whose close a span of months grew from, or -1 when the history is shorter than that */
+export function startOf(history: Snapshot[], months: number) {
+  const start = monthsBefore(history[history.length - 1].on, months);
+  return history.findLastIndex(({ on }) => on <= start);
+}
+
 /** the last day of each group of consecutive days, such as those of the same month */
 export function periodsBy(history: Snapshot[], keyOf: (date: string) => string): Period[] {
   const lasts = history.filter(
@@ -52,6 +58,14 @@ export function internalRate(history: Snapshot[]) {
     else low = middle;
   }
   return low;
+}
+
+function monthsBefore(date: string, count: number) {
+  const [year, month, day] = date.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, month - count, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month - 1 - count, Math.min(day, lastDay)))
+    .toISOString()
+    .slice(0, 10);
 }
 
 function yearsBetween(from: Snapshot, to: Snapshot) {

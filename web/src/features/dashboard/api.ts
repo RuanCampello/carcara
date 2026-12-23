@@ -8,7 +8,14 @@ export type Snapshot = {
   /** what one real became since the first trade, whatever was put in or taken out */
   growth: number;
   cdi: number;
+  /** null when the index did not exist yet on the first trade */
+  ibovespa: number | null;
+  idiv: number | null;
+  ifix: number | null;
 };
+
+/** what the portfolio can be compared with */
+export type Benchmark = "cdi" | "ibovespa" | "idiv" | "ifix";
 
 export async function fetchHistory(signal: AbortSignal): Promise<Snapshot[]> {
   const response = await fetch("/api/history", { signal });

@@ -29,17 +29,33 @@ const change = new Intl.NumberFormat("pt-BR", {
   signDisplay: "exceptZero",
 });
 
+const factor = new Intl.NumberFormat("pt-BR", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const points = new Intl.NumberFormat("pt-BR", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+  signDisplay: "exceptZero",
+});
+
 export const formatReais = reais.format;
 export const formatQuantity = quantity.format;
 export const formatDecimal = decimal.format;
 export const formatShare = share.format;
 export const formatWholeShare = wholeShare.format;
 export const formatChange = change.format;
+export const formatFactor = factor.format;
 /** without cents or the symbol, for the labels of a chart */
 export const formatWholeReais = wholeReais.format;
 
 /** turns 150000 into "R$ 150 mil" */
 export const formatRoundReais = roundReais.format;
+
+/** turns 0.046 into "+4,6 p.p." */
+export function formatPoints(share: number) {
+  return `${points.format(share * 100)} p.p.`;
+}
 
 /** turns 3512 into "3,5" */
 export function formatThousands(amount: number) {
