@@ -68,6 +68,28 @@ pub fn time_weighted(days: &[Day]) -> Vec<f64> {
         .collect()
 }
 
+/// how much of the growth of the whole, in the same unit as `growth - 1`, came from one part of it
+/// what the parts contributed adds up to exactly what the whole grew
+pub fn contributed(part: &[Day], whole: &[Day], growth: &[f64]) -> f64 {
+    let mut grown = 1.0;
+    let mut before = Day::default();
+    let mut whole_before = 0.0;
+    let mut contributed = 0.0;
+
+    for ((day, whole), growth) in part.iter().zip(whole).zip(growth) {
+        let invested = whole_before + whole.bought;
+        if invested > 0.0 {
+            let gain = day.value + day.received - before.value - day.bought;
+            contributed += grown * gain / invested;
+        }
+        before = *day;
+        whole_before = whole.value;
+        grown = *growth;
+    }
+
+    contributed
+}
+
 fn quoted(events: &[Event], closes: &[Point], days: &[NaiveDate]) -> Result<Vec<Worth>, Oversold> {
     let mut position = Position::default();
     let mut events = events.iter().peekable();
@@ -276,5 +298,19 @@ mod tests {
             growth.iter().map(|growth| ((growth - 1.0) * 1e6).round() / 1e4).collect();
 
         assert_eq!(gains, [10.0, 10.0, 21.0, 21.0, 21.0, 33.1]);
+    }
+
+    #[test]
+    fn splits_the_growth_among_the_parts() {
+        let day = |value, bought, received| Day { value, bought, received };
+        let first = [day(110.0, 100.0, 0.0), day(120.0, 0.0, 5.0), day(0.0, 0.0, 130.0)];
+        let second = [day(0.0, 0.0, 0.0), day(180.0, 200.0, 0.0), day(210.0, 0.0, 0.0)];
+        let whole = [day(110.0, 100.0, 0.0), day(300.0, 200.0, 5.0), day(210.0, 0.0, 130.0)];
+        let growth = time_weighted(&whole);
+
+        let parts = [&first, &second].map(|part| contributed(part, &whole, &growth));
+
+        assert!((parts[0] + parts[1] - (growth[2] - 1.0)).abs() < 1e-12, "{parts:?} {growth:?}");
+        assert!((parts[0] - (0.1 + 1.1 * 15.0 / 310.0 + growth[1] * 10.0 / 300.0)).abs() < 1e-12);
     }
 }
