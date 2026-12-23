@@ -14,7 +14,10 @@ export async function loader({ request }: LoaderFunctionArgs) {
     fetchTargets(request.signal),
   ]);
   const showExample = import.meta.env.DEV && holdings.length === 0;
-  return { portfolio: buildPortfolio(showExample ? exampleHoldings() : holdings), targets };
+  return {
+    portfolio: buildPortfolio(showExample ? exampleHoldings() : holdings, targets),
+    targets,
+  };
 }
 
 export function Component() {
@@ -26,7 +29,7 @@ export function Component() {
         <Title>Posições</Title>
         <IdealAllocation portfolio={portfolio} targets={targets} />
       </div>
-      {portfolio.categories.length === 0 ? (
+      {portfolio.categories.every(({ count }) => count === 0) ? (
         <Notice>Nenhuma posição ainda. Suas compras aparecem aqui.</Notice>
       ) : (
         <>

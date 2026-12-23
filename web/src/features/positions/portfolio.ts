@@ -1,5 +1,6 @@
 import { hasUnits, type AssetClass, type Holding } from "@/features/positions/api";
 import { colourBySize, type Palette } from "@/features/positions/colours";
+import type { Target } from "@/features/targets/api";
 
 type Summary = {
   label: string;
@@ -19,8 +20,13 @@ export type Position = Summary & {
   lastPrice: number | null;
 };
 
-/** `shortLabel` is for the narrow blocks of the allocation layers */
-type Group = Summary & { shortLabel: string; colour: string };
+type Group = Summary & {
+  /** for the narrow blocks of the allocation layers */
+  shortLabel: string;
+  colour: string;
+  /** the share it should have, or null while the user has set no targets */
+  ideal: number | null;
+};
 
 export type Subclass = Group & { class: AssetClass; positions: Position[] };
 
@@ -71,7 +77,8 @@ export const classLabels = Object.fromEntries(
   categories.flatMap(({ subclasses }) => subclasses.map(([assetClass, label]) => [assetClass, label])),
 ) as Record<AssetClass, string>;
 
-export function buildPortfolio(holdings: Holding[]): Portfolio {
+/** includes the classes with a target that nothing is held of yet */
+export function buildPortfolio(holdings: Holding[], targets: Target[]): Portfolio {
   const total = sum(holdings, ({ value }) => value);
 
   const summarise = (label: string, part: Holding[]): Summary => {
@@ -85,6 +92,13 @@ export function buildPortfolio(holdings: Holding[]): Portfolio {
       change: cost > 0 ? (value - cost) / cost : null,
     };
   };
+
+  const idealOf = (classes: AssetClass[]) =>
+    targets.length === 0
+      ? null
+      : targets
+          .filter((target) => classes.includes(target.class))
+          .reduce((total, { percent }) => total + Number(percent), 0) / 100;
 
   const toPosition = (holding: Holding): Position => ({
     ...summarise(holding.asset.ticker ?? holding.asset.name, [holding]),
@@ -110,6 +124,7 @@ export function buildPortfolio(holdings: Holding[]): Portfolio {
           ...summarise(label, inCategory),
           shortLabel,
           colour: colourBySize(palette, 0),
+          ideal: idealOf(classes),
           count: inCategory.length,
           subclasses: subclasses
             .map(([assetClass, label, shortLabel]) => {
@@ -117,16 +132,17 @@ export function buildPortfolio(holdings: Holding[]): Portfolio {
               return {
                 ...summarise(label, inSubclass),
                 shortLabel,
+                ideal: idealOf([assetClass]),
                 class: assetClass,
                 positions: inSubclass.map(toPosition).sort(byValue),
               };
             })
-            .filter(({ positions }) => positions.length > 0)
+            .filter(({ positions, ideal }) => positions.length > 0 || ideal)
             .sort(byValue)
             .map((subclass, rank) => ({ ...subclass, colour: colourBySize(palette, rank) })),
         };
       })
-      .filter(({ count }) => count > 0)
+      .filter(({ subclasses }) => subclasses.length > 0)
       .sort(byValue),
   };
 }

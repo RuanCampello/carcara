@@ -1,9 +1,13 @@
 import { CaretDownIcon } from "@phosphor-icons/react";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Money } from "@/components/money";
 import type { Portfolio, Position } from "@/features/positions/portfolio";
-import { useSlidingRows } from "@/features/positions/use-sliding-rows";
 import { formatChange, formatQuantity, formatReais, formatShare } from "@/lib/format";
+import { appearsAfter, useSlidingRows } from "@/lib/sliding-rows";
+
+/** for a bar that grows on load and moves to its new width when the data changes */
+const GROWS =
+  "motion-safe:animate-grow motion-safe:[animation-delay:var(--delay)] motion-safe:transition-[width] motion-safe:duration-500";
 
 export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
   const table = useSlidingRows();
@@ -25,7 +29,7 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
     <div className="overflow-x-auto overflow-y-hidden rounded-10 border border-default bg-card">
       <table
         ref={table}
-        className="w-full min-w-240 table-fixed border-separate border-spacing-0 text-right whitespace-nowrap tabular-nums"
+        className="w-full min-w-256 table-fixed border-separate border-spacing-0 text-right whitespace-nowrap tabular-nums"
       >
         <colgroup>
           <col />
@@ -34,6 +38,7 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
           <col className="w-29" />
           <col className="w-35" />
           <col className="w-43" />
+          <col className="w-16" />
           <col className="w-16" />
           <col className="w-26" />
         </colgroup>
@@ -44,9 +49,9 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
             <th className="font-normal">Preço médio</th>
             <th className="font-normal">Preço atual</th>
             <th className="font-normal">Saldo</th>
-            <th colSpan={2} className="font-normal">
-              Atual
-            </th>
+            <th className="pl-3 text-left font-normal">Atual e ideal</th>
+            <th className="font-normal">Atual</th>
+            <th className="font-normal">Ideal</th>
             <th className="pr-5 font-normal">Retorno</th>
           </tr>
         </thead>
@@ -119,6 +124,7 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
             <td colSpan={2} className="font-bold">
               100%
             </td>
+            <td className="text-secondary">{categories[0].ideal === null ? "–" : "100%"}</td>
             <td className="pr-5">{orDash(portfolio.change, formatChange)}</td>
           </tr>
         </tfoot>
@@ -158,7 +164,7 @@ function PositionRow({
       {position.hasPrice ? (
         <Figures {...position} scale={scale} colour={colour} level={2} />
       ) : (
-        <td colSpan={4} className="pr-5 text-secondary">
+        <td colSpan={5} className="pr-5 text-secondary">
           Sem cotação
         </td>
       )}
@@ -208,6 +214,7 @@ function Figures({
   value,
   share,
   change,
+  ideal,
   scale,
   colour,
   level,
@@ -215,11 +222,14 @@ function Figures({
   value: number;
   share: number;
   change: number | null;
+  /** left out for assets, whose targets will come from their scores */
+  ideal?: number | null;
   scale: number;
   colour: string;
   level: number;
 }) {
   const strong = level < 2;
+  const width = (share: number) => ({ width: `${scale > 0 ? (share / scale) * 100 : 0}%` });
 
   return (
     <>
@@ -227,28 +237,27 @@ function Figures({
         <Money>{formatReais(value)}</Money>
       </td>
       <td className="pl-3">
-        <div className="h-2.5 rounded-3 bg-track">
-          <div
-            style={{ width: `${scale > 0 ? (share / scale) * 100 : 0}%` }}
-            className={`h-full rounded-3 motion-safe:animate-grow motion-safe:[animation-delay:var(--delay)] motion-safe:transition-[width] motion-safe:duration-500 ${colour}`}
-          />
+        <div className="relative h-2.5 rounded-3 bg-track">
+          <div style={width(share)} className={`h-full rounded-3 ${GROWS} ${colour}`} />
+          {typeof ideal === "number" && (
+            <div style={width(ideal)} className={`absolute -inset-y-1 left-0 min-w-0.5 ${GROWS}`}>
+              <div className="ml-auto h-full w-0.5 bg-inverse outline outline-(--bg-card)" />
+            </div>
+          )}
         </div>
       </td>
       <td data-strong={strong || undefined} className="data-strong:font-bold">
         {formatShare(share)}
       </td>
+      <td className="text-secondary">{ideal !== undefined && orDash(ideal, formatShare)}</td>
       <td className="pr-5">{orDash(change, formatChange)}</td>
     </>
   );
 }
 
-/** each row follows the one above, up to a limit so that long groups do not keep anyone waiting */
-function appearsAfter(order: number): CSSProperties {
-  return { "--delay": `${Math.min(order, 12) * 30}ms` } as CSSProperties;
-}
-
-function largestShare(parts: { share: number }[]) {
-  return Math.max(0, ...parts.map(({ share }) => share));
+/** the longest bar or mark of a level, which the others are drawn in proportion to */
+function largestShare(parts: { share: number; ideal?: number | null }[]) {
+  return Math.max(0, ...parts.map(({ share, ideal }) => Math.max(share, ideal ?? 0)));
 }
 
 function orDash(amount: number | null, format: (amount: number) => string) {

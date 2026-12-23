@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type CSSProperties } from "react";
 
 const TIMING = { duration: 250, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 
@@ -31,4 +31,9 @@ export function useSlidingRows() {
   });
 
   return table;
+}
+
+/** each row follows the one above, up to a limit so that long groups do not keep anyone waiting */
+export function appearsAfter(order: number): CSSProperties {
+  return { "--delay": `${Math.min(order, 12) * 30}ms` } as CSSProperties;
 }
