@@ -3,12 +3,14 @@ import { useState } from "react";
 import { Money } from "@/components/money";
 import { hasUnits } from "@/features/positions/api";
 import { formatDate, formatQuantity, formatReais } from "@/lib/format";
+import { appearsAfter, useSlidingRows } from "@/lib/sliding-rows";
 import type { Trade } from "./api";
 import { DeleteTransaction } from "./delete-transaction";
 import { TransactionDialog } from "./new-transaction";
 import { sideLabels, tradeTotal } from "./trade";
 
 export function HistoryTable({ trades }: { trades: Trade[] }) {
+  const table = useSlidingRows();
   const [editing, setEditing] = useState<Trade | null>(null);
   const [deleting, setDeleting] = useState<Trade | null>(null);
 
@@ -17,10 +19,11 @@ export function HistoryTable({ trades }: { trades: Trade[] }) {
       <h2 id="history" className="text-section">
         Histórico
       </h2>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto overflow-y-hidden">
         <table
+          ref={table}
           aria-labelledby="history"
-          className="w-full min-w-200 table-fixed text-right whitespace-nowrap tabular-nums"
+          className="w-full min-w-200 table-fixed border-separate border-spacing-0 text-right whitespace-nowrap tabular-nums"
         >
           <colgroup>
             <col className="w-30" />
@@ -32,7 +35,7 @@ export function HistoryTable({ trades }: { trades: Trade[] }) {
             <col className="w-25" />
           </colgroup>
           <thead className="text-caption text-secondary">
-            <tr className="h-9 border-b border-default">
+            <tr className="h-9 *:border-b *:border-default">
               <th className="text-left font-normal">Data</th>
               <th className="text-left font-normal">Tipo</th>
               <th className="text-left font-normal">Ativo</th>
@@ -45,8 +48,14 @@ export function HistoryTable({ trades }: { trades: Trade[] }) {
             </tr>
           </thead>
           <tbody>
-            {trades.map((trade) => (
-              <TradeRow key={trade.id} trade={trade} onEdit={setEditing} onDelete={setDeleting} />
+            {trades.map((trade, order) => (
+              <TradeRow
+                key={trade.id}
+                trade={trade}
+                order={order}
+                onEdit={setEditing}
+                onDelete={setDeleting}
+              />
             ))}
           </tbody>
         </table>
@@ -59,10 +68,12 @@ export function HistoryTable({ trades }: { trades: Trade[] }) {
 
 function TradeRow({
   trade,
+  order,
   onEdit,
   onDelete,
 }: {
   trade: Trade;
+  order: number;
   onEdit: (trade: Trade) => void;
   onDelete: (trade: Trade) => void;
 }) {
@@ -73,7 +84,10 @@ function TradeRow({
   const description = `${type.toLowerCase()} de ${name} em ${date}`;
 
   return (
-    <tr className="h-12 border-b border-default">
+    <tr
+      style={appearsAfter(order)}
+      className="h-12 *:border-b *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
+    >
       <td className="text-left text-secondary">{date}</td>
       <td className="text-left text-secondary">{type}</td>
       <th title={asset.name} className="truncate text-left font-semibold">
