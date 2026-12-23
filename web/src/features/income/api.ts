@@ -9,6 +9,8 @@ export type Income = {
   record_date: string;
   /** null until the company sets it */
   pay_date: string | null;
+  /** already paid, even if no source tells the day */
+  settled: boolean;
   per_unit: string;
   quantity: string;
   gross: string;

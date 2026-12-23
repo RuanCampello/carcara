@@ -77,9 +77,11 @@ export function DayDetail({
       {recorded.map((payment, index) => (
         <Detail key={index} payment={payment} title={`Data com de ${kindLabels[payment.kind]}`}>
           <dd className="border-t border-default py-2.5 text-secondary">
-            {payment.pay_date
-              ? `Pagamento em ${formatDate(payment.pay_date)}`
-              : "Pagamento ainda sem data"}
+            {payment.settled
+              ? "Pago depois, em dia não informado"
+              : payment.pay_date
+                ? `Pagamento em ${formatDate(payment.pay_date)}`
+                : "Pagamento ainda sem data"}
           </dd>
         </Detail>
       ))}

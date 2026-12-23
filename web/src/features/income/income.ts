@@ -1,6 +1,9 @@
 import type { Income, IncomeKind } from "./api";
 
-/** a payout with what is left of it after tax */
+/**
+ * a payout with what is left of it after tax
+ * one paid on an unknown day goes by the day it was due to who held it
+ */
 export type Payment = Income & { net: number };
 
 export const kindLabels: Record<IncomeKind, string> = {
@@ -10,7 +13,11 @@ export const kindLabels: Record<IncomeKind, string> = {
 };
 
 export function toPayment(income: Income): Payment {
-  return { ...income, net: Number(income.gross) - Number(income.tax) };
+  return {
+    ...income,
+    pay_date: income.settled ? income.record_date : income.pay_date,
+    net: Number(income.gross) - Number(income.tax),
+  };
 }
 
 export function sumNet(payments: Payment[]) {
