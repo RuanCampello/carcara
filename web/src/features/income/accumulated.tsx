@@ -45,7 +45,7 @@ export function Accumulated({
           aria-hidden
           viewBox="0 0 100 100"
           preserveAspectRatio="none"
-          className="absolute inset-0 size-full overflow-visible motion-safe:animate-unfold"
+          className="absolute inset-0 size-full overflow-visible motion-safe:animate-draw"
         >
           <polygon points={`0,100 ${line(0, 11)} 100,100`} className="fill-accent-20 opacity-80" />
           <polyline

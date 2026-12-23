@@ -94,14 +94,21 @@ export function Component() {
             onPoint={setPointed}
           />
           <div key={year} className="grid grid-cols-2 gap-4">
-            <section className="flex min-h-84 flex-col gap-4 rounded-10 border border-default bg-card p-5">
-              {pointed === null ? (
+            <section className="relative rounded-10 border border-default bg-card">
+              {/* stays in place, so that the line is not drawn again after every hover */}
+              <div
+                data-covered={pointed !== null || undefined}
+                className="flex h-full flex-col gap-4 p-5 data-covered:invisible"
+              >
                 <Accumulated amounts={byMonth(payments, year)} currentMonth={monthsOver} />
-              ) : (
-                <MonthByAsset
-                  month={pointed}
-                  payments={paidIn(payments, monthKey(year, pointed))}
-                />
+              </div>
+              {pointed !== null && (
+                <div className="absolute inset-0 flex flex-col gap-4 p-5">
+                  <MonthByAsset
+                    month={pointed}
+                    payments={paidIn(payments, monthKey(year, pointed))}
+                  />
+                </div>
               )}
             </section>
             <ByAsset payments={ofYear} />

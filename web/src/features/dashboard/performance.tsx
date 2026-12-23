@@ -54,7 +54,7 @@ export function Performance({ history }: { history: Snapshot[] }) {
             aria-label={`Carteira ${formatChange(latest.portfolio)}, CDI ${formatChange(latest.cdi)}`}
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
-            className="absolute inset-0 size-full overflow-visible motion-safe:animate-unfold"
+            className="absolute inset-0 size-full overflow-visible motion-safe:animate-draw"
           >
             <polygon
               points={`0,${y(0)} ${line("portfolio")} 100,${y(0)}`}

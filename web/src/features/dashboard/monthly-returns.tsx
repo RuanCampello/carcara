@@ -49,7 +49,7 @@ export function MonthlyReturns({ history }: { history: Snapshot[] }) {
                   height: `${(Math.abs(change) / span) * 100}%`,
                   ...appearsAfter(index / 3),
                 }}
-                className="absolute inset-x-[10%] min-h-px rounded-3 bg-accent transition-opacity group-data-dimmed/month:opacity-40 data-negative:bg-chart-neutral motion-safe:animate-rise motion-safe:[animation-delay:var(--delay)]"
+                className="absolute inset-x-[10%] min-h-px rounded-3 transition-opacity group-data-dimmed/month:opacity-40 data-negative:bg-hatched not-data-negative:bg-accent motion-safe:animate-rise motion-safe:[animation-delay:var(--delay)]"
               />
               {startsYear(shown, index) && (
                 <span className="absolute top-full pt-2 text-secondary">{last.on.slice(0, 4)}</span>
@@ -64,7 +64,7 @@ export function MonthlyReturns({ history }: { history: Snapshot[] }) {
             end={(hovered + 1) * width}
           >
             <TooltipRow
-              colour={shown[hovered].change < 0 ? "bg-chart-neutral" : "bg-accent"}
+              colour={shown[hovered].change < 0 ? "bg-hatched" : "bg-accent"}
               label="Carteira"
             >
               {formatChange(shown[hovered].change)}

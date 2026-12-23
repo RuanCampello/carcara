@@ -2,6 +2,14 @@
 @import "@fontsource-variable/archivo";
 @import "./tokens.css";
 
+@utility bg-hatched {
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--accent-base) 0 2px,
+    var(--accent-20) 2px 5px
+  );
+}
+
 @layer base {
   body {
     @apply bg-app font-sans text-body text-primary;
