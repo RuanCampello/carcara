@@ -37,8 +37,9 @@ pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Holding>>> {
     }
 
     let assets: Vec<QuotedAsset> = sqlx::query_as(
-        "select id, ticker, name, class::text, close, quoted_on
+        "select id, ticker, name, class::text, product, close, quoted_on
         from asset
+        left join fixed_income on fixed_income.asset_id = id
         left join lateral (
             select close, quoted_on
             from quote

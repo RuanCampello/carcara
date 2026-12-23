@@ -1,4 +1,5 @@
 mod assets;
+mod fixed_income;
 mod positions;
 mod targets;
 mod trades;
@@ -25,6 +26,8 @@ enum Error {
     #[error(transparent)]
     InvalidTrade(#[from] trades::InvalidTrade),
     #[error(transparent)]
+    InvalidFixedIncome(#[from] fixed_income::InvalidFixedIncome),
+    #[error(transparent)]
     InvalidTargets(#[from] targets::InvalidTargets),
     #[error("asset {0} does not exist")]
     UnknownAsset(i64),
@@ -46,6 +49,7 @@ pub async fn router(pool: PgPool) -> sqlx::Result<Router> {
 
     Ok(Router::new()
         .route("/api/assets", get(assets::search))
+        .route("/api/fixed-income", get(fixed_income::list).post(fixed_income::create))
         .route("/api/trades", get(trades::list).post(trades::create))
         .route("/api/trades/{id}", put(trades::update).delete(trades::delete))
         .route("/api/positions", get(positions::list))
@@ -83,6 +87,7 @@ impl IntoResponse for Error {
         let (status, message) = match self {
             Self::UnknownTrade(_) => (StatusCode::NOT_FOUND, self.to_string()),
             Self::InvalidTrade(_)
+            | Self::InvalidFixedIncome(_)
             | Self::InvalidTargets(_)
             | Self::UnknownAsset(_)
             | Self::Oversold(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
@@ -165,7 +170,6 @@ mod tests {
     async fn values_positions_at_the_last_close(pool: PgPool) {
         let router = router(pool.clone()).await.unwrap();
         let petr4 = asset(&pool, "PETR4", "PETROBRAS").await;
-        let hglg11 = asset(&pool, "HGLG11", "FII CSHG LOG").await;
         sqlx::query("insert into quote values ($1, '2026-03-02', 9), ($1, '2026-03-03', 6.5)")
             .bind(petr4)
             .execute(&pool)
@@ -185,26 +189,28 @@ mod tests {
                 "quantity": "100", "price": "10", "fees": "5" }),
             json!({ "asset_id": petr4, "side": "sell", "traded_on": "2026-02-05",
                 "quantity": "50", "price": "7" }),
-            json!({ "asset_id": hglg11, "side": "buy", "traded_on": "2026-01-05",
-                "quantity": "3", "price": "150.5" }),
         ] {
             let (status, body) = trade(&router, new).await;
             assert_eq!(status, StatusCode::CREATED, "{body}");
         }
+        let mut cdb = new_cdb();
+        cdb["amount"] = json!("451.5");
+        send_json(&router, Method::POST, "/api/fixed-income", cdb).await;
+        let cdb = fetch(&router, "/api/fixed-income").await[0]["asset"]["id"].clone();
 
         assert_eq!(
             fetch(&router, "/api/positions").await,
             json!([
                 {
-                    "asset": { "id": hglg11, "ticker": "HGLG11", "name": "FII CSHG LOG", "class": "stock" },
-                    "quantity": "3", "average_price": "150.5", "cost": "451.5",
-                    "last_close": null, "value": null, "gain": null,
-                },
-                {
-                    "asset": { "id": petr4, "ticker": "PETR4", "name": "PETROBRAS", "class": "stock" },
+                    "asset": { "id": petr4, "ticker": "PETR4", "name": "PETROBRAS", "class": "stock", "product": null },
                     "quantity": "150", "average_price": "5.025", "cost": "753.75",
                     "last_close": { "price": "6.5", "on": "2026-03-03" },
                     "value": "975", "gain": "221.25",
+                },
+                {
+                    "asset": { "id": cdb, "ticker": null, "name": "CDB Itaú 104,5% CDI", "class": "fixed_post", "product": "cdb" },
+                    "quantity": "451.5", "average_price": "1", "cost": "451.5",
+                    "last_close": null, "value": null, "gain": null,
                 },
             ])
         );
@@ -378,7 +384,7 @@ mod tests {
         let listed = |id: &Value, side: &str, on: &str, quantity: &str, price: &str, fees: &str| {
             json!({
                 "id": id,
-                "asset": { "id": petr4, "ticker": "PETR4", "name": "PETROBRAS", "class": "stock" },
+                "asset": { "id": petr4, "ticker": "PETR4", "name": "PETROBRAS", "class": "stock", "product": null },
                 "side": side, "traded_on": on, "quantity": quantity, "price": price, "fees": fees,
             })
         };
@@ -537,5 +543,68 @@ mod tests {
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{targets:?} {body}");
         }
         assert_eq!(fetch(&router, "/api/targets").await, kept);
+    }
+
+    fn new_cdb() -> Value {
+        json!({ "product": "cdb", "issuer": " Itaú ", "yield": "cdi_percent", "rate": "104.50",
+            "matures_on": "2028-03-30", "liquidity_days": null,
+            "applied_on": "2026-01-05", "amount": "1000" })
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn registers_fixed_income_with_its_first_application(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let (status, body) = send_json(&router, Method::POST, "/api/fixed-income", new_cdb()).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let application = body["id"].clone();
+
+        let registered = fetch(&router, "/api/fixed-income").await;
+        let id = registered[0]["asset"]["id"].clone();
+        assert_eq!(
+            registered,
+            json!([{
+                "asset": { "id": id, "ticker": null, "name": "CDB Itaú 104,5% CDI",
+                    "class": "fixed_post", "product": "cdb" },
+                "matures_on": "2028-03-30", "invested": "1000",
+            }])
+        );
+        assert_eq!(fetch(&router, "/api/assets?query=itau").await[0]["id"], id);
+
+        // redeeming 400 of the 1000 with what they earned
+        let redemption = json!({ "asset_id": id, "side": "sell", "traded_on": "2026-02-05",
+            "quantity": "400", "price": "1.1" });
+        let (status, body) = trade(&router, redemption).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(fetch(&router, "/api/fixed-income").await[0]["invested"], "600");
+
+        remove(&router, &body["id"]).await;
+        remove(&router, &application).await;
+        assert_eq!(fetch(&router, "/api/assets?query=itau").await, json!([]));
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn refuses_invalid_fixed_income(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+
+        for (field, value) in [
+            ("issuer", json!(" ")),
+            ("rate", json!("0")),
+            ("rate", json!("1000")),
+            ("rate", json!("1.00001")),
+            ("matures_on", json!("2026-01-05")),
+            ("liquidity_days", json!(-1)),
+            ("applied_on", json!("2028-03-29")),
+            ("amount", json!("0")),
+        ] {
+            let mut new = new_cdb();
+            new[field] = value;
+            let (status, body) =
+                send_json(&router, Method::POST, "/api/fixed-income", new.clone()).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{new} {body}");
+        }
+
+        let assets: i64 =
+            sqlx::query_scalar("select count(*) from asset").fetch_one(&pool).await.unwrap();
+        assert_eq!(assets, 0);
     }
 }

@@ -6,6 +6,7 @@ use axum::{
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 /// something that can be held, such as a stock or a FII
 /// `ticker` is empty for assets without one, such as a CDB
@@ -15,6 +16,21 @@ pub struct Asset {
     ticker: Option<String>,
     name: String,
     class: String,
+    /// only for what the user registers, held as an amount of money instead of units
+    product: Option<Product>,
+}
+
+/// fixed income that each user registers, as opposed to what trades at B3
+#[derive(Clone, Copy, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Product {
+    Cdb,
+    Lci,
+    Lca,
+    Debenture,
+    Cri,
+    Cra,
 }
 
 /// an asset with its last close, if it has any
@@ -98,5 +114,18 @@ impl From<MatchedAsset> for Match {
             asset: quoted.asset,
             matches,
         }
+    }
+}
+
+impl fmt::Display for Product {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Cdb => "CDB",
+            Self::Lci => "LCI",
+            Self::Lca => "LCA",
+            Self::Debenture => "Debênture",
+            Self::Cri => "CRI",
+            Self::Cra => "CRA",
+        })
     }
 }

@@ -25,7 +25,7 @@ pub struct Trade {
 
 #[derive(Serialize)]
 pub struct Created {
-    id: i64,
+    pub id: i64,
 }
 
 /// a stored trade along with what was traded
@@ -78,11 +78,12 @@ const PRICE_LIMIT: u64 = 100_000_000;
 
 pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Listed>>> {
     let trades = sqlx::query_as(
-        "select trade.id as trade_id, asset.id, ticker, name, class::text, side, traded_on,
+        "select trade.id as trade_id, asset.id, ticker, name, class::text, product, side, traded_on,
             trim_scale(quantity) as quantity, trim_scale(price) as price,
             trim_scale(fees) as fees
         from trade
-        join asset on asset.id = asset_id
+        join asset on asset.id = trade.asset_id
+        left join fixed_income on fixed_income.asset_id = asset.id
         where trade.user_id = $1
         order by traded_on desc, trade.id desc",
     )
@@ -97,28 +98,9 @@ pub async fn create(
     State(api): State<Api>,
     Json(trade): Json<Trade>,
 ) -> Result<(StatusCode, Json<Created>)> {
-    trade.validate()?;
-
     // two sales at once could each fit the position but not both together
     let mut transaction = api.lock().await?;
-    let id = sqlx::query_scalar(
-        "insert into trade (user_id, asset_id, side, traded_on, quantity, price, fees)
-        select $1, id, $3, $4, $5, $6, $7
-        from asset
-        where id = $2 and (user_id is null or user_id = $1)
-        returning id",
-    )
-    .bind(api.user_id)
-    .bind(trade.asset_id)
-    .bind(trade.side)
-    .bind(trade.traded_on)
-    .bind(trade.quantity)
-    .bind(trade.price)
-    .bind(trade.fees)
-    .fetch_optional(&mut *transaction)
-    .await?
-    .ok_or(Error::UnknownAsset(trade.asset_id))?;
-
+    let id = trade.insert(&mut transaction, api.user_id).await?;
     commit_covered(transaction, api.user_id, &[trade.asset_id]).await?;
 
     Ok((StatusCode::CREATED, Json(Created { id })))
@@ -174,6 +156,16 @@ pub async fn delete(State(api): State<Api>, Path(id): Path<i64>) -> Result<Statu
             .fetch_optional(&mut *transaction)
             .await?
             .ok_or(Error::UnknownTrade(id))?;
+
+    // an asset the user registered goes away with its last trade
+    sqlx::query(
+        "delete from asset
+        where id = $1 and user_id = $2 and not exists (select from trade where asset_id = $1)",
+    )
+    .bind(asset_id)
+    .bind(api.user_id)
+    .execute(&mut *transaction)
+    .await?;
 
     commit_covered(transaction, api.user_id, &[asset_id]).await?;
 
@@ -235,11 +227,46 @@ async fn commit_covered(
 }
 
 #[inline]
-fn fits(value: Decimal, limit: u64, decimals: u32) -> bool {
+pub fn fits(value: Decimal, limit: u64, decimals: u32) -> bool {
     (Decimal::ZERO..limit.into()).contains(&value) && value.normalize().scale() <= decimals
 }
 
 impl Trade {
+    /// money put into an asset without units: each unit stands for one real
+    pub const fn application(asset_id: i64, traded_on: NaiveDate, amount: Decimal) -> Self {
+        Self {
+            asset_id,
+            side: Side::Buy,
+            traded_on,
+            quantity: amount,
+            price: Decimal::ONE,
+            fees: Decimal::ZERO,
+        }
+    }
+
+    /// does not check whether a sale is covered
+    pub(super) async fn insert(&self, connection: &mut PgConnection, user_id: i64) -> Result<i64> {
+        self.validate()?;
+
+        sqlx::query_scalar(
+            "insert into trade (user_id, asset_id, side, traded_on, quantity, price, fees)
+            select $1, id, $3, $4, $5, $6, $7
+            from asset
+            where id = $2 and (user_id is null or user_id = $1)
+            returning id",
+        )
+        .bind(user_id)
+        .bind(self.asset_id)
+        .bind(self.side)
+        .bind(self.traded_on)
+        .bind(self.quantity)
+        .bind(self.price)
+        .bind(self.fees)
+        .fetch_optional(connection)
+        .await?
+        .ok_or(Error::UnknownAsset(self.asset_id))
+    }
+
     fn validate(&self) -> Result<()> {
         let ensure = |rule: bool, error: InvalidTrade| rule.then_some(()).ok_or(error);
 

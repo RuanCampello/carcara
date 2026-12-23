@@ -4,7 +4,7 @@ with input as (
     select upper(unaccent(left($1, 50))) as query
 ),
 matching as (
-    select id, ticker, name, class,
+    select id, ticker, display_name, name, class,
         case
             when starts_with(ticker, query) then 4
             when starts_with(name, query) then 3
@@ -12,7 +12,12 @@ matching as (
             when strpos(name, query) > 0 then 1
             else 0
         end as directness
-    from asset, input
+    from (
+        select id, user_id, ticker, class, name as display_name,
+            -- b3 only sends capitals without accents, unlike the names of what users register
+            case when user_id is null then name else upper(unaccent(name)) end as name
+        from asset
+    ) asset, input
     where (user_id is null or user_id = $2) and ($3 is null or class::text = $3)
 ),
 found as (
@@ -64,7 +69,8 @@ ranked as (
         first_value(score) over (partition by class order by score desc) as class_score
     from scored
 )
-select id, ticker, name, class::text, close, quoted_on, matches
+select id, ticker, display_name as name, class::text, product, close, quoted_on, matches
 from ranked
+left join fixed_income on fixed_income.asset_id = id
 where place <= $4
 order by class_score desc, ranked.class, place
