@@ -52,11 +52,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// reads the splits and reverse splits of a `GetListedSupplementCompany` answer
 /// other events and those of securities that are not traded, such as receipts, are skipped
 pub fn splits(answer: &str) -> Result<Vec<Result<Split>>> {
-    // the json sometimes comes wrapped in a json string
-    let companies: Vec<Company> = match serde_json::from_str(answer)? {
-        Value::String(wrapped) => serde_json::from_str(&wrapped)?,
-        value => serde_json::from_value(value)?,
-    };
+    let companies: Vec<Company> = serde_json::from_value(unwrapped(answer)?)?;
 
     Ok(companies
         .into_iter()
@@ -75,7 +71,15 @@ pub fn splits(answer: &str) -> Result<Vec<Result<Split>>> {
         .collect())
 }
 
-fn ticker_number(isin: &str) -> Option<u8> {
+/// b3 sometimes wraps its json in a json string
+pub(crate) fn unwrapped(answer: &str) -> serde_json::Result<Value> {
+    match serde_json::from_str(answer)? {
+        Value::String(wrapped) => serde_json::from_str(&wrapped),
+        value => Ok(value),
+    }
+}
+
+pub(crate) fn ticker_number(isin: &str) -> Option<u8> {
     match isin.get(6..11)? {
         "ACNOR" => Some(3),
         "ACNPR" => Some(4),
