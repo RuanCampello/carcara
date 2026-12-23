@@ -11,7 +11,9 @@ enum Error {
     MissingDatabaseUrl,
     #[error("PORT must be a port number, not `{0}`")]
     InvalidPort(String),
-    #[error("unknown command `{0}`, expected `migrate`, `load-history` or none to serve")]
+    #[error(
+        "unknown command `{0}`, expected `migrate`, `load-history`, `update-quotes` or none to serve"
+    )]
     UnknownCommand(String),
     #[error("could not connect to the database: {0}")]
     Connection(#[source] sqlx::Error),
@@ -47,6 +49,11 @@ async fn run() -> Result<(), Error> {
             let pool = connect().await?;
             migrate(&pool).await?;
             Ok(history::load(&pool, Path::new("data/cotahist")).await?)
+        },
+        Some("update-quotes") => {
+            let pool = connect().await?;
+            migrate(&pool).await?;
+            Ok(history::update(&pool, Path::new("data/cotahist")).await?)
         },
         Some(command) => Err(Error::UnknownCommand(command.to_owned())),
     }

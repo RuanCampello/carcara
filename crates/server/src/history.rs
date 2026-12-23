@@ -1,7 +1,7 @@
 use carcara_importers::cotahist::{self, AssetClass};
-use chrono::{Datelike, Utc};
+use chrono::{Datelike, NaiveDate, TimeDelta, Utc, Weekday};
 use futures_util::{StreamExt, TryStreamExt, stream};
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use sqlx::PgPool;
 use std::{
     fs::File,
@@ -16,6 +16,10 @@ use zip::{ZipArchive, result::ZipError};
 pub enum Error {
     #[error(transparent)]
     Io(#[from] io::Error),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error("there are no quotes to update yet, run `carcara-server load-history` first")]
+    NoQuotes,
     #[error("could not download {url}: {source}")]
     Download { url: String, source: DownloadError },
     #[error("could not import {}: {source}", file.display())]
@@ -51,12 +55,7 @@ const ATTEMPTS: u32 = 5;
 /// missing from `directory`
 pub async fn load(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     fs::create_dir_all(directory).await?;
-    // b3 often stalls halfway through a file
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(10))
-        .build()
-        .expect("client should not fail");
+    let client = client();
 
     let files: Vec<PathBuf> = stream::iter(FIRST_YEAR_IN_REAIS..=Utc::now().year())
         .map(|year| download(&client, directory, year))
@@ -75,6 +74,65 @@ pub async fn load(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// imports the daily COTAHIST files published since the latest stored quote,
+/// without keeping them in `directory`
+pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
+    let latest: Option<NaiveDate> = sqlx::query_scalar(
+        "select max(quoted_on)
+        from quote
+        join asset on asset.id = asset_id
+        where user_id is null",
+    )
+    .fetch_one(pool)
+    .await?;
+    let latest = latest.ok_or(Error::NoQuotes)?;
+    // são paulo has been at utc-3 all year round since 2019
+    let today = (Utc::now() - TimeDelta::hours(3)).date_naive();
+    fs::create_dir_all(directory).await?;
+    let client = client();
+
+    for day in weekdays_after(latest, today) {
+        let name = format!("COTAHIST_D{}.ZIP", day.format("%d%m%Y"));
+        let url = format!("{SOURCE}/{name}");
+        let file = directory.join(name);
+        match fetch_with_retries(&client, &url, &file).await {
+            Ok(()) => {
+                let imported = import(pool, file.clone()).await;
+                fs::remove_file(&file).await?;
+                let added = imported.map_err(|source| Error::Import { file, source })?;
+                println!("{day}: {added} quotes added");
+            },
+            Err(source) if source.is_not_found() => println!("{day}: not published, skipped"),
+            Err(source) => return Err(Error::Download { url, source }),
+        }
+    }
+
+    Ok(())
+}
+
+impl DownloadError {
+    fn is_not_found(&self) -> bool {
+        matches!(self, Self::Http(error) if error.status() == Some(StatusCode::NOT_FOUND))
+    }
+}
+
+fn client() -> Client {
+    // b3 often stalls halfway through a file
+    Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(10))
+        .build()
+        .expect("client should not fail")
+}
+
+fn weekdays_after(latest: NaiveDate, today: NaiveDate) -> impl Iterator<Item = NaiveDate> {
+    latest
+        .iter_days()
+        .skip(1)
+        .take_while(move |day| *day <= today)
+        .filter(|day| !matches!(day.weekday(), Weekday::Sat | Weekday::Sun))
+}
+
 async fn download(client: &Client, directory: &Path, year: i32) -> Result<PathBuf, Error> {
     let name = format!("COTAHIST_A{year}.ZIP");
     let file = directory.join(&name);
@@ -84,17 +142,29 @@ async fn download(client: &Client, directory: &Path, year: i32) -> Result<PathBu
 
     let url = format!("{SOURCE}/{name}");
     let partial = file.with_extension("part");
+    fetch_with_retries(client, &url, &partial)
+        .await
+        .map_err(|source| Error::Download { url, source })?;
+    fs::rename(&partial, &file).await?;
+
+    Ok(file)
+}
+
+async fn fetch_with_retries(
+    client: &Client,
+    url: &str,
+    destination: &Path,
+) -> Result<(), DownloadError> {
     let mut attempt = 1;
-    while let Err(source) = fetch(client, &url, &partial).await {
-        if attempt == ATTEMPTS {
-            return Err(Error::Download { url, source });
+    while let Err(source) = fetch(client, url, destination).await {
+        if attempt == ATTEMPTS || source.is_not_found() {
+            return Err(source);
         }
         time::sleep(Duration::from_secs(2 * u64::from(attempt))).await;
         attempt += 1;
     }
-    fs::rename(&partial, &file).await?;
 
-    Ok(file)
+    Ok(())
 }
 
 async fn fetch(client: &Client, url: &str, destination: &Path) -> Result<(), DownloadError> {
@@ -183,5 +253,28 @@ const fn class_label<'c>(class: AssetClass) -> &'c str {
         AssetClass::Fii => "fii",
         AssetClass::Fund => "fund",
         AssetClass::Bdr => "bdr",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn days(latest: &str, today: &str) -> Vec<String> {
+        weekdays_after(latest.parse().unwrap(), today.parse().unwrap())
+            .map(|day| day.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn fetches_the_weekdays_after_the_latest_quote_up_to_today() {
+        assert_eq!(days("2026-12-17", "2026-12-22"), ["2026-12-18", "2026-12-21", "2026-12-22"]);
+    }
+
+    #[test]
+    fn fetches_nothing_when_there_is_no_weekday_left() {
+        assert!(days("2026-12-22", "2026-12-22").is_empty());
+        assert!(days("2026-12-18", "2026-12-20").is_empty());
+        assert!(days("2026-12-23", "2026-12-22").is_empty());
     }
 }
