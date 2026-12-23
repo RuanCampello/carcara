@@ -95,7 +95,7 @@ impl Position {
 }
 
 impl Change {
-    const fn precedence(&self) -> u8 {
+    pub(crate) const fn precedence(&self) -> u8 {
         match self {
             Self::Split { .. } => 0,
             Self::Buy { .. } => 1,
