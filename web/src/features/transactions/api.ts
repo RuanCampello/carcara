@@ -54,6 +54,40 @@ export async function fetchTrades(signal: AbortSignal): Promise<Trade[]> {
   return response.json();
 }
 
+type CorporateEventDetails = {
+  /** what the user says a bonus was declared to be worth */
+  unit_cost: string | null;
+  /** what the user received for the leftover */
+  auctioned: string | null;
+};
+
+/** a split or bonus that changed how many units the user held */
+export type CorporateEvent = CorporateEventDetails & {
+  id: number;
+  asset: Asset;
+  kind: "split" | "reverse_split" | "bonus";
+  ex_date: string;
+  held: string;
+  /** whole units held after it */
+  left: string;
+  /** the fraction of a unit that B3 auctioned */
+  leftover: string;
+  declared_cost: string | null;
+};
+
+export async function fetchCorporateEvents(signal: AbortSignal): Promise<CorporateEvent[]> {
+  const response = await fetch("/api/corporate-events", { signal });
+  if (!response.ok) throw new Error(`GET /api/corporate-events answered ${response.status}`);
+  return response.json();
+}
+
+export function completeCorporateEvent(id: number, details: CorporateEventDetails) {
+  return send("PUT", `/api/corporate-events/${id}`, {
+    unit_cost: details.unit_cost || null,
+    auctioned: details.auctioned || null,
+  });
+}
+
 export async function fetchFixedIncome(signal: AbortSignal): Promise<FixedIncome[]> {
   const response = await fetch("/api/fixed-income", { signal });
   if (!response.ok) throw new Error(`GET /api/fixed-income answered ${response.status}`);
@@ -82,7 +116,11 @@ export function deleteTrade(id: number) {
 }
 
 /** answers the status: 201 or 204 when done, 404 when the trade is gone, 422 when it is refused */
-async function send(method: string, path: string, body?: NewTrade | NewTrade[] | NewFixedIncome) {
+async function send(
+  method: string,
+  path: string,
+  body?: NewTrade | NewTrade[] | NewFixedIncome | CorporateEventDetails,
+) {
   const response = await fetch(path, {
     method,
     headers: { "content-type": "application/json" },

@@ -11,19 +11,20 @@ import {
   SaveFooter,
   isPastDate,
   localToday,
+  quantityDecimals,
 } from "./fields";
 import { tradeTotal } from "./trade";
 import { useSave } from "./use-save";
 
 /** a trade of something counted in units, such as a stock */
 export function UnitsForm({
-  assetId,
+  asset,
   lastClose,
   side,
   editing,
   onClose,
 }: {
-  assetId: number;
+  asset: Pick<FoundAsset, "id" | "class">;
   lastClose: FoundAsset["last_close"];
   side: NewTrade["side"];
   editing?: Trade;
@@ -37,7 +38,7 @@ export function UnitsForm({
   const [fees, setFees] = useState(Number(editing?.fees) > 0 ? formatAmount(editing?.fees) : "");
 
   const parsed = {
-    quantity: parseDecimal(quantity, 8, QUANTITY_LIMIT),
+    quantity: parseDecimal(quantity, quantityDecimals(asset.class), QUANTITY_LIMIT),
     price: parseDecimal(price, 8, PRICE_LIMIT),
     fees: parseDecimal(fees || "0", 2, PRICE_LIMIT),
   };
@@ -48,7 +49,7 @@ export function UnitsForm({
     parsed.price !== null &&
     parsed.fees !== null
       ? {
-          asset_id: assetId,
+          asset_id: asset.id,
           side,
           traded_on: date,
           quantity: parsed.quantity,

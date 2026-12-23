@@ -1,14 +1,14 @@
 import { useLoaderData, type LoaderFunctionArgs } from "react-router";
 import { Notice, RetryButton, Title } from "@/components/page";
-import { fetchTrades } from "@/features/transactions/api";
+import { fetchCorporateEvents, fetchTrades } from "@/features/transactions/api";
 import { HistoryTable } from "@/features/transactions/history-table";
 
 export function loader({ request }: LoaderFunctionArgs) {
-  return fetchTrades(request.signal);
+  return Promise.all([fetchTrades(request.signal), fetchCorporateEvents(request.signal)]);
 }
 
 export function Component() {
-  const trades = useLoaderData<typeof loader>();
+  const [trades, events] = useLoaderData<typeof loader>();
 
   return (
     <div className="flex h-[calc(100dvh-(--spacing(27)))] flex-col gap-4 xl:h-[calc(100dvh-(--spacing(31)))]">
@@ -16,7 +16,7 @@ export function Component() {
       {trades.length === 0 ? (
         <Notice>Nenhum lançamento ainda. Suas compras e vendas aparecem aqui.</Notice>
       ) : (
-        <HistoryTable trades={trades} />
+        <HistoryTable trades={trades} events={events} />
       )}
     </div>
   );

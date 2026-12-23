@@ -88,7 +88,7 @@ export function TransactionDialog({ editing, onClose }: { editing?: Trade; onClo
       )}
       {asset && inUnits && (
         <UnitsForm
-          assetId={asset.id}
+          asset={asset}
           lastClose={asset.last_close}
           side={side}
           editing={editing}

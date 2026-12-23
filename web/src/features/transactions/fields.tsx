@@ -1,11 +1,17 @@
 import type { ReactNode } from "react";
 import { DialogActions } from "@/components/dialog";
 import { Field } from "@/components/fields";
+import type { AssetClass } from "@/features/positions/api";
 import { formatReais } from "@/lib/format";
 
 /** the same limits as the API */
 export const QUANTITY_LIMIT = 10_000_000_000;
 export const PRICE_LIMIT = 100_000_000;
+
+/** what is listed at B3 cannot be bought or sold by the fraction */
+export function quantityDecimals(assetClass: AssetClass) {
+  return ["stock", "etf", "fii", "bdr"].includes(assetClass) ? 0 : 8;
+}
 
 /** the day of a trade, which cannot be in the future */
 export function DateField({

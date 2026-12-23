@@ -4,7 +4,12 @@ import { Choices } from "@/components/fields";
 import type { AssetClass } from "@/features/positions/api";
 import type { Subclass } from "@/features/positions/portfolio";
 import { createTrades } from "@/features/transactions/api";
-import { localToday, PRICE_LIMIT, QUANTITY_LIMIT } from "@/features/transactions/fields";
+import {
+  localToday,
+  PRICE_LIMIT,
+  QUANTITY_LIMIT,
+  quantityDecimals,
+} from "@/features/transactions/fields";
 import { parseDecimal } from "@/lib/decimal";
 import { formatDecimal, formatQuantity, formatReais, formatShare } from "@/lib/format";
 import { appearsAfter } from "@/lib/sliding-rows";
@@ -46,7 +51,11 @@ export function applyEdits(suggested: Purchase, subclass: Subclass, edits: Edits
   const quantity =
     typed.quantity === undefined
       ? String(units ?? total)
-      : parseDecimal(typed.quantity || "0", units === null ? 2 : 8, QUANTITY_LIMIT);
+      : parseDecimal(
+          typed.quantity || "0",
+          units === null ? 2 : quantityDecimals(subclass.class),
+          QUANTITY_LIMIT,
+        );
   const paid =
     typed.price === undefined ? String(price) : parseDecimal(typed.price, 8, PRICE_LIMIT);
   return { suggested, subclass, typed, quantity, price: paid, total: Number(quantity) * Number(paid) };

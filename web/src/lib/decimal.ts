@@ -3,6 +3,7 @@ export function parseDecimal(text: string, decimals: number, limit: number) {
   const typed = text.trim();
   const grouped = typed.includes(",") || /^[1-9]\d{0,2}(\.\d{3})+$/.test(typed);
   const number = grouped ? typed.replaceAll(".", "").replace(",", ".") : typed;
-  const valid = new RegExp(`^\\d+(\\.\\d{1,${decimals}})?$`).test(number) && Number(number) < limit;
+  const fraction = decimals > 0 ? `(\\.\\d{1,${decimals}})?` : "";
+  const valid = new RegExp(`^\\d+${fraction}$`).test(number) && Number(number) < limit;
   return valid ? number : null;
 }

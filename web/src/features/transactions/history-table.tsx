@@ -4,15 +4,18 @@ import { Money } from "@/components/money";
 import { hasUnits } from "@/features/positions/api";
 import { formatDate, formatQuantity, formatReais } from "@/lib/format";
 import { appearsAfter, useSlidingRows } from "@/lib/sliding-rows";
-import type { Trade } from "./api";
+import type { CorporateEvent, Trade } from "./api";
+import { completion, eventLabels } from "./corporate-event";
+import { CorporateEventDialog } from "./corporate-event-dialog";
 import { DeleteTransaction } from "./delete-transaction";
 import { TransactionDialog } from "./new-transaction";
 import { sideLabels, tradeTotal } from "./trade";
 
-export function HistoryTable({ trades }: { trades: Trade[] }) {
+export function HistoryTable({ trades, events }: { trades: Trade[]; events: CorporateEvent[] }) {
   const table = useSlidingRows();
   const [editing, setEditing] = useState<Trade | null>(null);
   const [deleting, setDeleting] = useState<Trade | null>(null);
+  const [completing, setCompleting] = useState<CorporateEvent | null>(null);
 
   return (
     <section className="flex min-h-0 flex-col overflow-hidden rounded-10 border border-default bg-card">
@@ -27,7 +30,7 @@ export function HistoryTable({ trades }: { trades: Trade[] }) {
         >
           <colgroup>
             <col className="w-35" />
-            <col className="w-28" />
+            <col className="w-36" />
             <col />
             <col className="w-30" />
             <col className="w-36" />
@@ -48,21 +51,95 @@ export function HistoryTable({ trades }: { trades: Trade[] }) {
             </tr>
           </thead>
           <tbody>
-            {trades.map((trade, order) => (
-              <TradeRow
-                key={trade.id}
-                trade={trade}
-                order={order}
-                onEdit={setEditing}
-                onDelete={setDeleting}
-              />
-            ))}
+            {byDate(trades, events).map((entry, order) =>
+              "side" in entry ? (
+                <TradeRow
+                  key={`trade ${entry.id}`}
+                  trade={entry}
+                  order={order}
+                  onEdit={setEditing}
+                  onDelete={setDeleting}
+                />
+              ) : (
+                <CorporateEventRow
+                  key={`event ${entry.id}`}
+                  event={entry}
+                  order={order}
+                  onComplete={setCompleting}
+                />
+              ),
+            )}
           </tbody>
         </table>
       </div>
       {editing && <TransactionDialog editing={editing} onClose={() => setEditing(null)} />}
+      {completing && (
+        <CorporateEventDialog event={completing} onClose={() => setCompleting(null)} />
+      )}
       {deleting && <DeleteTransaction trade={deleting} onClose={() => setDeleting(null)} />}
     </section>
+  );
+}
+
+/** latest first, with the splits of a day below its trades, as they come before them */
+function byDate(trades: Trade[], events: CorporateEvent[]) {
+  const dateOf = (entry: Trade | CorporateEvent) =>
+    "side" in entry ? entry.traded_on : entry.ex_date;
+  return [...trades, ...events].sort((a, b) => dateOf(b).localeCompare(dateOf(a)));
+}
+
+const rowClassName =
+  "h-12 not-last:*:border-b *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]";
+
+function CorporateEventRow({
+  event,
+  order,
+  onComplete,
+}: {
+  event: CorporateEvent;
+  order: number;
+  onComplete: (event: CorporateEvent) => void;
+}) {
+  const { asset, kind, ex_date, held, left, declared_cost, unit_cost } = event;
+  const added = Number(left) - Number(held);
+  const cost = kind === "bonus" ? (declared_cost ?? unit_cost) : null;
+  const state = completion(event);
+  const description = `${eventLabels[kind].toLowerCase()} de ${asset.ticker} em ${formatDate(ex_date)}`;
+
+  return (
+    <tr style={appearsAfter(order)} className={rowClassName}>
+      <td className="pl-5 text-left text-secondary">{formatDate(ex_date)}</td>
+      <td className="text-left text-secondary">{eventLabels[kind]}</td>
+      <th title={asset.name} className="truncate text-left font-semibold">
+        {asset.ticker}
+      </th>
+      <td className="text-secondary">
+        <Money mask="••••">{`${added > 0 ? "+" : ""}${formatQuantity(added)}`}</Money>
+      </td>
+      <td className="text-secondary">{cost === null ? "–" : formatReais(Number(cost))}</td>
+      <td>{cost === null ? "–" : <Money>{formatReais(added * Number(cost))}</Money>}</td>
+      <td className="pr-5">
+        <div className="flex justify-end">
+          {state === "missing" && (
+            <button
+              type="button"
+              aria-label={`Completar ${description}`}
+              onClick={() => onComplete(event)}
+              className="h-10 cursor-pointer text-accent hover:underline"
+            >
+              Completar
+            </button>
+          )}
+          {state === "done" && (
+            <RowAction
+              label={`Editar ${description}`}
+              icon={PencilSimpleIcon}
+              onClick={() => onComplete(event)}
+            />
+          )}
+        </div>
+      </td>
+    </tr>
   );
 }
 
@@ -84,10 +161,7 @@ function TradeRow({
   const description = `${type.toLowerCase()} de ${name} em ${date}`;
 
   return (
-    <tr
-      style={appearsAfter(order)}
-      className="h-12 not-last:*:border-b *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
-    >
+    <tr style={appearsAfter(order)} className={rowClassName}>
       <td className="pl-5 text-left text-secondary">{date}</td>
       <td className="text-left text-secondary">{type}</td>
       <th title={asset.name} className="truncate text-left font-semibold">
