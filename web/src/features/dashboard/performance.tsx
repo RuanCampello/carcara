@@ -1,7 +1,8 @@
-import { useState, type PointerEvent } from "react";
-import { ChartTooltip, Gridlines, TooltipRow } from "@/components/chart";
+import { useState } from "react";
+import { ChartDot, ChartTooltip, Gridlines, TooltipRow } from "@/components/chart";
 import { Choices } from "@/components/fields";
 import { formatChange, formatDate, formatWholeShare, months } from "@/lib/format";
+import { nearestPoint } from "@/lib/pointer";
 import { depthOn, ticksFor } from "@/lib/ticks";
 import type { Snapshot } from "./api";
 
@@ -26,12 +27,6 @@ export function Performance({ history }: { history: Snapshot[] }) {
   const latest = points[points.length - 1];
   const pointed = hovered === null ? undefined : points[hovered];
 
-  const follow = ({ currentTarget, clientX }: PointerEvent<HTMLElement>) => {
-    const { left, width } = currentTarget.getBoundingClientRect();
-    const place = Math.min(Math.max((clientX - left) / width, 0), 1);
-    setHovered(Math.round(place * (points.length - 1)));
-  };
-
   return (
     <section className="flex flex-col gap-4 rounded-10 border border-default bg-card p-5">
       <header className="flex items-center justify-between">
@@ -49,7 +44,7 @@ export function Performance({ history }: { history: Snapshot[] }) {
       <div className="flex min-h-85 flex-1 gap-3 pb-6 pl-13 text-caption text-secondary tabular-nums">
         <div
           className="relative flex-1 cursor-crosshair"
-          onPointerMove={follow}
+          onPointerMove={(event) => setHovered(nearestPoint(event, points.length))}
           onPointerLeave={() => setHovered(null)}
         >
           <Gridlines ticks={ticks}>{formatWholeShare}</Gridlines>
@@ -82,8 +77,8 @@ export function Performance({ history }: { history: Snapshot[] }) {
                 style={{ left: `${x(hovered)}%` }}
                 className="pointer-events-none absolute inset-y-0 border-l border-strong"
               />
-              <Dot left={x(hovered)} top={y(pointed.cdi)} colour="bg-series-cdi" />
-              <Dot left={x(hovered)} top={y(pointed.portfolio)} colour="bg-accent" />
+              <ChartDot left={x(hovered)} top={y(pointed.cdi)} colour="bg-series-cdi" />
+              <ChartDot left={x(hovered)} top={y(pointed.portfolio)} colour="bg-accent" />
               <ChartTooltip title={formatDate(pointed.on)} start={x(hovered)}>
                 <TooltipRow colour="bg-accent" label="Carteira">
                   {formatChange(pointed.portfolio)}
@@ -116,15 +111,6 @@ export function Performance({ history }: { history: Snapshot[] }) {
         </dl>
       </div>
     </section>
-  );
-}
-
-function Dot({ left, top, colour }: { left: number; top: number; colour: string }) {
-  return (
-    <span
-      style={{ left: `${left}%`, top: `${top}%` }}
-      className={`pointer-events-none absolute size-2.5 -translate-1/2 rounded-full outline-2 outline-(--bg-card) ${colour}`}
-    />
   );
 }
 

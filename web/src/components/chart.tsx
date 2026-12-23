@@ -71,3 +71,13 @@ export function TooltipRow({
     </div>
   );
 }
+
+/** marks a point of a line, placed in percent of the chart */
+export function ChartDot({ left, top, colour }: { left: number; top: number; colour: string }) {
+  return (
+    <span
+      style={{ left: `${left}%`, top: `${top}%` }}
+      className={`pointer-events-none absolute size-2.5 -translate-1/2 rounded-full outline-2 outline-(--bg-card) ${colour}`}
+    />
+  );
+}
