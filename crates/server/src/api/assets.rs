@@ -1,8 +1,5 @@
 use super::{Api, Result};
-use axum::{
-    Json,
-    extract::{Query, State},
-};
+use axum::{Json, extract::Query};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -76,7 +73,7 @@ const MATCHES_IN_ONE_CLASS: i64 = 20;
 /// matches the ticker or the name, or the closest ones when nothing matches as typed
 /// assets that stopped trading come last, and the class with the best match comes first
 pub async fn search(
-    State(api): State<Api>,
+    api: Api,
     Query(Search { query, class }): Query<Search>,
 ) -> Result<Json<Vec<Match>>> {
     let limit = match class.is_some() {

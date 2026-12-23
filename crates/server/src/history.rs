@@ -83,7 +83,7 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
         "select max(quoted_on)
         from quote
         join asset on asset.id = asset_id
-        where user_id is null",
+        where user_id is null and ticker is not null",
     )
     .fetch_one(pool)
     .await?;
@@ -123,10 +123,10 @@ pub fn today() -> NaiveDate {
 }
 
 pub fn client() -> Client {
-    // b3 often stalls halfway through a file
+    // b3 often stalls halfway through a file, but may also think for half a minute before it answers
     Client::builder()
         .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(60))
         .build()
         .expect("client should not fail")
 }

@@ -1,4 +1,4 @@
--- $1 query, $2 user, $3 class or null for every class, $4 how many of each class
+-- $1 query, $2 user, $3 class, treasury for the tesouro direto titles or null for every class, $4 how many of each class
 with input as (
     -- levenshtein refuses more than 255 bytes
     select upper(unaccent(left($1, 50))) as query
@@ -18,7 +18,9 @@ matching as (
             case when user_id is null then name else upper(unaccent(name)) end as name
         from asset
     ) asset, input
-    where (user_id is null or user_id = $2) and ($3 is null or class::text = $3)
+    where (user_id is null or user_id = $2) and (
+            $3 is null or class::text = $3 or ($3 = 'treasury' and user_id is null and ticker is null)
+        )
 ),
 found as (
     select *, 0::float8 as likeness, false as in_order, 0::float8 as ticker_likeness
@@ -61,6 +63,8 @@ scored as (
         order by quoted_on desc
         limit 1
     ) last_quote on true
+    -- titles that matured only show up when searched for
+    where quoted_on > current_date - 30 or (select query from input) <> ''
 ),
 ranked as (
     select *,

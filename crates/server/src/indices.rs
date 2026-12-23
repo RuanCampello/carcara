@@ -1,13 +1,27 @@
-use crate::history::{self, DownloadError};
-use carcara_importers::sgs::{self, Point};
-use chrono::{Months, NaiveDate};
+use crate::{
+    b3,
+    history::{self, DownloadError},
+};
+use carcara_importers::{
+    b3_index,
+    sgs::{self, Point},
+};
+use chrono::{Datelike, Months, NaiveDate};
 use reqwest::{Client, StatusCode};
+use serde_json::json;
 use sqlx::PgPool;
 
 /// an index kept in `index_point`, taken from a Banco Central SGS series
 struct Series {
     code: &'static str,
     number: u32,
+    first: NaiveDate,
+}
+
+/// an index of B3 kept in `index_point` by its closes
+struct Closes {
+    code: &'static str,
+    name: &'static str,
     first: NaiveDate,
 }
 
@@ -19,6 +33,8 @@ pub enum Error {
     Download { code: &'static str, source: DownloadError },
     #[error("could not read the {code} points: {source}")]
     Answer { code: &'static str, source: sgs::Error },
+    #[error("could not read the {code} closes: {source}")]
+    Closes { code: &'static str, source: b3_index::Error },
 }
 
 const SOURCE: &str = "https://api.bcb.gov.br/dados/serie";
@@ -39,17 +55,32 @@ const SERIES: [Series; 2] = [
     },
 ];
 
+const CLOSES: [Closes; 3] = [
+    Closes {
+        code: "ibovespa",
+        name: "IBOVESPA",
+        // b3 divided it by 10 on this day and did not adjust what came before
+        first: NaiveDate::from_ymd_opt(1997, 3, 3).expect("valid date"),
+    },
+    Closes {
+        code: "idiv",
+        name: "IDIV",
+        first: NaiveDate::from_ymd_opt(2005, 12, 29).expect("valid date"),
+    },
+    Closes {
+        code: "ifix",
+        name: "IFIX",
+        first: NaiveDate::from_ymd_opt(2010, 12, 30).expect("valid date"),
+    },
+];
+
 /// stores the CDI and IPCA points published since the latest stored ones
-pub async fn update(pool: &PgPool) -> Result<(), Error> {
+pub async fn update_rates(pool: &PgPool) -> Result<(), Error> {
     let client = history::client();
     let today = history::today();
 
     for Series { code, number, first } in SERIES {
-        let latest: Option<NaiveDate> =
-            sqlx::query_scalar("select max(point_on) from index_point where code = $1")
-                .bind(code)
-                .fetch_one(pool)
-                .await?;
+        let latest = latest(pool, code).await?;
         let mut from = latest.and_then(|latest| latest.succ_opt()).unwrap_or(first);
         let mut added = 0;
 
@@ -76,6 +107,38 @@ pub async fn update(pool: &PgPool) -> Result<(), Error> {
     }
 
     Ok(())
+}
+
+/// stores the closes of B3's indices since the latest stored ones
+pub async fn update_closes(pool: &PgPool) -> Result<(), Error> {
+    let client = history::client();
+    let today = history::today();
+
+    for Closes { code, name, first } in CLOSES {
+        let from = latest(pool, code).await?.and_then(|latest| latest.succ_opt()).unwrap_or(first);
+        let mut added = 0;
+
+        for year in from.year()..=today.year() {
+            let query = json!({ "index": name, "language": "pt-br", "year": year.to_string() });
+            let answer = b3::ask(&client, "indexStatisticsProxy/IndexCall/GetPortfolioDay", &query)
+                .await
+                .map_err(|source| Error::Download { code, source })?;
+            let mut closes =
+                b3_index::closes(&answer, year).map_err(|source| Error::Closes { code, source })?;
+            closes.retain(|close| close.on >= from);
+            added += insert(pool, code, &closes).await?;
+        }
+        println!("{code}: {added} closes added");
+    }
+
+    Ok(())
+}
+
+async fn latest(pool: &PgPool, code: &str) -> sqlx::Result<Option<NaiveDate>> {
+    sqlx::query_scalar("select max(point_on) from index_point where code = $1")
+        .bind(code)
+        .fetch_one(pool)
+        .await
 }
 
 /// `None` when the window has no points

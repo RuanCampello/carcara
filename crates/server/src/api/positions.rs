@@ -3,7 +3,7 @@ use super::{
     assets::{Asset, Close, QuotedAsset},
     fixed_income, trades,
 };
-use axum::{Json, extract::State};
+use axum::Json;
 use carcara_core::position::Position;
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -24,7 +24,7 @@ pub struct Holding {
 
 pub const DECIMALS: u32 = 8;
 
-pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Holding>>> {
+pub async fn list(api: Api) -> Result<Json<Vec<Holding>>> {
     let mut connection = api.db.acquire().await?;
 
     let mut events = trades::events(&mut connection, api.user_id, None).await?;

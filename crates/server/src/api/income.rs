@@ -1,5 +1,5 @@
 use super::{Api, Error, Result, assets::Asset, positions::DECIMALS, trades};
-use axum::{Json, extract::State};
+use axum::Json;
 use carcara_core::position::{Event, Position};
 use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
@@ -14,6 +14,8 @@ pub struct Income {
     kind: Kind,
     record_date: NaiveDate,
     pay_date: Option<NaiveDate>,
+    /// already paid, even if no source tells the day
+    settled: bool,
     per_unit: Decimal,
     quantity: Decimal,
     gross: Decimal,
@@ -29,6 +31,7 @@ struct Payout {
     kind: Kind,
     record_date: NaiveDate,
     pay_date: Option<NaiveDate>,
+    settled: bool,
     per_unit: Decimal,
 }
 
@@ -45,7 +48,7 @@ enum Kind {
 const JCP_TAX: Decimal = Decimal::from_parts(175, 0, 0, false, 3);
 const JCP_TAX_UNTIL_2025: Decimal = Decimal::from_parts(15, 0, 0, false, 2);
 
-pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Income>>> {
+pub async fn list(api: Api) -> Result<Json<Vec<Income>>> {
     let mut connection = api.db.acquire().await?;
     let events = trades::events(&mut connection, api.user_id, None).await?;
 
@@ -60,7 +63,7 @@ pub async fn received(
 ) -> Result<Vec<Income>> {
     let payouts: Vec<Payout> = sqlx::query_as(
         "select asset.id, ticker, name, class::text, product, kind, record_date, pay_date,
-            trim_scale(per_unit) as per_unit
+            settled, trim_scale(per_unit) as per_unit
         from payout
         join asset on asset.id = payout.asset_id
         left join fixed_income on fixed_income.asset_id = asset.id
@@ -90,13 +93,17 @@ impl Income {
         self.record_date
     }
 
+    pub const fn asset_id(&self) -> i64 {
+        self.asset.id
+    }
+
     pub fn net(&self) -> Decimal {
         self.gross - self.tax
     }
 
     fn new(payout: Payout, quantity: Decimal) -> Self {
         let tidy = |value: Decimal| value.round_dp(DECIMALS).normalize();
-        let Payout { asset, kind, record_date, pay_date, per_unit } = payout;
+        let Payout { asset, kind, record_date, pay_date, settled, per_unit } = payout;
         let gross = quantity * per_unit;
         let paid_in = pay_date.unwrap_or(record_date).year();
 
@@ -105,6 +112,7 @@ impl Income {
             kind,
             record_date,
             pay_date,
+            settled,
             per_unit,
             quantity: tidy(quantity),
             gross: tidy(gross),

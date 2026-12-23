@@ -1,10 +1,6 @@
 use super::{Api, Error, Result, targets::Class};
 use crate::history;
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{Json, extract::Path, http::StatusCode};
 use serde::{Deserialize, Serialize};
 
 /// everything the score of an asset is made of: the weights of the criteria it meets
@@ -60,7 +56,7 @@ pub enum InvalidCriterion {
 
 const LABEL_LIMIT: usize = 60;
 
-pub async fn list(State(api): State<Api>) -> Result<Json<Scores>> {
+pub async fn list(api: Api) -> Result<Json<Scores>> {
     let criteria = sqlx::query_as(
         "select id, class, label, weight
         from criterion
@@ -88,10 +84,7 @@ pub async fn list(State(api): State<Api>) -> Result<Json<Scores>> {
     Ok(Json(Scores { criteria, met }))
 }
 
-pub async fn create(
-    State(api): State<Api>,
-    Json(criteria): Json<Vec<NewCriterion>>,
-) -> Result<StatusCode> {
+pub async fn create(api: Api, Json(criteria): Json<Vec<NewCriterion>>) -> Result<StatusCode> {
     let mut transaction = api.lock().await?;
     for NewCriterion { class, wording } in criteria {
         wording.validate()?;
@@ -114,7 +107,7 @@ pub async fn create(
 }
 
 pub async fn update(
-    State(api): State<Api>,
+    api: Api,
     Path(id): Path<i64>,
     Json(wording): Json<Wording>,
 ) -> Result<StatusCode> {
@@ -135,7 +128,7 @@ pub async fn update(
 }
 
 /// keeps the answers, as past scores are to be compared with what the assets returned
-pub async fn archive(State(api): State<Api>, Path(id): Path<i64>) -> Result<StatusCode> {
+pub async fn archive(api: Api, Path(id): Path<i64>) -> Result<StatusCode> {
     let archived = sqlx::query(
         "update criterion set archived = true where id = $1 and user_id = $2 and not archived",
     )
@@ -149,7 +142,7 @@ pub async fn archive(State(api): State<Api>, Path(id): Path<i64>) -> Result<Stat
 
 /// the last answer of a day replaces the others of that day
 pub async fn answer(
-    State(api): State<Api>,
+    api: Api,
     Path((id, asset_id)): Path<(i64, i64)>,
     Json(Answer { met }): Json<Answer>,
 ) -> Result<StatusCode> {

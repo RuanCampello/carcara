@@ -1,10 +1,8 @@
 use super::{Api, Error, Result, assets::Asset};
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use crate::updates;
+use axum::{Json, extract::Path, http::StatusCode};
 use carcara_core::position::{Change, Event, Position};
+use carcara_importers::negotiation::{self, Negotiation};
 use chrono::{NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -79,7 +77,7 @@ pub enum InvalidTrade {
 const QUANTITY_LIMIT: u64 = 10_000_000_000;
 pub const PRICE_LIMIT: u64 = 100_000_000;
 
-pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Listed>>> {
+pub async fn list(api: Api) -> Result<Json<Vec<Listed>>> {
     let trades = sqlx::query_as(
         "select trade.id as trade_id, asset.id, ticker, name, class::text, product, side, traded_on,
             trim_scale(quantity) as quantity, trim_scale(price) as price,
@@ -97,38 +95,30 @@ pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Listed>>> {
     Ok(Json(trades))
 }
 
-pub async fn create(
-    State(api): State<Api>,
-    Json(trade): Json<Trade>,
-) -> Result<(StatusCode, Json<Created>)> {
+pub async fn create(api: Api, Json(trade): Json<Trade>) -> Result<(StatusCode, Json<Created>)> {
     // two sales at once could each fit the position but not both together
     let mut transaction = api.lock().await?;
     let id = trade.insert(&mut transaction, api.user_id).await?;
     commit_covered(transaction, api.user_id, &[trade.asset_id]).await?;
+    updates::WAKE.notify_one();
 
     Ok((StatusCode::CREATED, Json(Created { id })))
 }
 
 /// stores every trade or, if one of them is refused, none
-pub async fn create_all(
-    State(api): State<Api>,
-    Json(trades): Json<Vec<Trade>>,
-) -> Result<StatusCode> {
+pub async fn create_all(api: Api, Json(trades): Json<Vec<Trade>>) -> Result<StatusCode> {
     let mut transaction = api.lock().await?;
     for trade in &trades {
         trade.insert(&mut transaction, api.user_id).await?;
     }
     let assets: Vec<_> = trades.iter().map(|trade| trade.asset_id).collect();
     commit_covered(transaction, api.user_id, &assets).await?;
+    updates::WAKE.notify_one();
 
     Ok(StatusCode::CREATED)
 }
 
-pub async fn update(
-    State(api): State<Api>,
-    Path(id): Path<i64>,
-    Json(trade): Json<Trade>,
-) -> Result<StatusCode> {
+pub async fn update(api: Api, Path(id): Path<i64>, Json(trade): Json<Trade>) -> Result<StatusCode> {
     trade.validate()?;
 
     let mut transaction = api.lock().await?;
@@ -166,7 +156,7 @@ pub async fn update(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn delete(State(api): State<Api>, Path(id): Path<i64>) -> Result<StatusCode> {
+pub async fn delete(api: Api, Path(id): Path<i64>) -> Result<StatusCode> {
     let mut transaction = api.lock().await?;
     let asset_id =
         sqlx::query_scalar("delete from trade where id = $1 and user_id = $2 returning asset_id")
@@ -262,6 +252,60 @@ impl Trade {
             price: Decimal::ONE,
             fees: Decimal::ZERO,
         }
+    }
+
+    pub fn negotiated(asset_id: i64, negotiation: &Negotiation) -> Self {
+        Self {
+            asset_id,
+            side: match negotiation.side {
+                negotiation::Side::Buy => Side::Buy,
+                negotiation::Side::Sell => Side::Sell,
+            },
+            traded_on: negotiation.on,
+            quantity: negotiation.quantity,
+            price: negotiation.price,
+            fees: Decimal::ZERO,
+        }
+    }
+
+    /// the same for equal trades, whatever their fees
+    pub fn describe(&self) -> String {
+        let Self { asset_id, traded_on, quantity, price, .. } = self;
+        let side = match self.side {
+            Side::Buy => "buy",
+            Side::Sell => "sell",
+        };
+
+        format!("{asset_id} {traded_on} {side} {} {}", quantity.normalize(), price.normalize())
+    }
+
+    /// gives the fingerprint to an equal trade that has none, or tells that there is no such trade
+    pub async fn mark_typed(
+        &self,
+        connection: &mut PgConnection,
+        user_id: i64,
+        fingerprint: &str,
+    ) -> sqlx::Result<bool> {
+        let marked = sqlx::query(
+            "update trade set fingerprint = $1
+            where id = (
+                select id from trade
+                where user_id = $2 and asset_id = $3 and side = $4 and traded_on = $5
+                    and quantity = $6 and price = $7 and fingerprint is null
+                limit 1
+            )",
+        )
+        .bind(fingerprint)
+        .bind(user_id)
+        .bind(self.asset_id)
+        .bind(self.side)
+        .bind(self.traded_on)
+        .bind(self.quantity)
+        .bind(self.price)
+        .execute(connection)
+        .await?;
+
+        Ok(marked.rows_affected() > 0)
     }
 
     /// does not check whether a sale is covered

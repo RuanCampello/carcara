@@ -9,6 +9,7 @@ use std::{
     fs::File,
     io::{self, BufReader},
     path::{Path, PathBuf},
+    time::Duration,
 };
 use tokio::{fs, task};
 use zip::{ZipArchive, result::ZipError};
@@ -18,6 +19,7 @@ use zip::{ZipArchive, result::ZipError};
 struct Undeclared {
     id: i64,
     ticker: String,
+    cvm_code: i32,
     ex_date: NaiveDate,
     numerator: i32,
     denominator: i32,
@@ -55,6 +57,8 @@ pub enum ReadError {
 
 const SOURCE: &str = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC";
 const FIRST_YEAR: i32 = 2011;
+/// companies still file and correct the reports of the last two years
+const REFRESH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// how many shares each unit bundles, as its bonus is declared by share
 const UNITS: [(&str, u32); 9] = [
@@ -70,17 +74,12 @@ const UNITS: [(&str, u32); 9] = [
 ];
 
 /// works out what the companies declared each bonus share to be worth, from their reports to CVM
-/// `cvm_codes` goes by the four letters of the ticker
-pub async fn update(
-    pool: &PgPool,
-    client: &Client,
-    cvm_codes: &BTreeMap<String, u32>,
-    directory: &Path,
-) -> Result<(), Error> {
+pub async fn update(pool: &PgPool, client: &Client, directory: &Path) -> Result<(), Error> {
     let bonuses: Vec<Undeclared> = sqlx::query_as(
-        "select corporate_event.id, ticker, ex_date, numerator, denominator, close
+        "select corporate_event.id, ticker, cvm_code, ex_date, numerator, denominator, close
         from corporate_event
         join asset on asset.id = asset_id
+        join issuer on code = left(ticker, 4) and cvm_code is not null
         join lateral (
             select close from quote
             where asset_id = asset.id and quoted_on < ex_date
@@ -95,10 +94,10 @@ pub async fn update(
     .await?;
     let needed: BTreeSet<_> =
         bonuses.iter().flat_map(|bonus| Reports::around(bonus.ex_date)).collect();
-    let wanted: Vec<_> = cvm_codes.values().copied().collect();
+    let wanted: Vec<_> = bonuses.iter().map(|bonus| bonus.cvm_code).collect();
 
     fs::create_dir_all(directory).await?;
-    let mut capitals: BTreeMap<u32, Vec<Capital>> = BTreeMap::new();
+    let mut capitals: BTreeMap<i32, Vec<Capital>> = BTreeMap::new();
     for reports in needed {
         let Some(file) = reports.download(client, directory).await? else {
             continue;
@@ -119,7 +118,7 @@ pub async fn update(
     }
 
     for bonus in bonuses {
-        let quarters = cvm_codes.get(&bonus.ticker[..4]).and_then(|code| capitals.get(code));
+        let quarters = capitals.get(&bonus.cvm_code);
         let Some(unit_cost) = quarters.and_then(|quarters| bonus.unit_cost(quarters)) else {
             println!("{}: the value of the bonus of {} is unknown", bonus.ticker, bonus.ex_date);
             continue;
@@ -168,9 +167,11 @@ impl Reports {
         let Self { form, year } = self;
         let name = format!("{}_cia_aberta_{year}.zip", form.to_lowercase());
         let file = directory.join(&name);
-        // companies still correct the reports of the last two years
-        if year < history::today().year() - 1 && fs::try_exists(&file).await? {
-            return Ok(Some(file));
+        if let Ok(metadata) = fs::metadata(&file).await {
+            let is_final = year < history::today().year() - 1;
+            if is_final || metadata.modified()?.elapsed().is_ok_and(|age| age < REFRESH) {
+                return Ok(Some(file));
+            }
         }
 
         let url = format!("{SOURCE}/{form}/DADOS/{name}");
@@ -185,7 +186,7 @@ impl Reports {
         }
     }
 
-    fn read(self, file: &Path, wanted: &[u32]) -> Result<BTreeMap<u32, Vec<Capital>>, ReadError> {
+    fn read(self, file: &Path, wanted: &[i32]) -> Result<BTreeMap<i32, Vec<Capital>>, ReadError> {
         let prefix = format!("{}_cia_aberta", self.form.to_lowercase());
         let open = |table: &str| -> Result<_, ReadError> {
             let archive = ZipArchive::new(File::open(file)?)?;

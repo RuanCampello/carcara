@@ -1,5 +1,5 @@
 use super::{Api, Result};
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{Json, http::StatusCode};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -37,7 +37,7 @@ pub enum InvalidTargets {
     Total,
 }
 
-pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Target>>> {
+pub async fn list(api: Api) -> Result<Json<Vec<Target>>> {
     let targets = sqlx::query_as(
         "select class, trim_scale(percent) as percent
         from class_target
@@ -51,10 +51,7 @@ pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Target>>> {
     Ok(Json(targets))
 }
 
-pub async fn replace(
-    State(api): State<Api>,
-    Json(targets): Json<Vec<Target>>,
-) -> Result<StatusCode> {
+pub async fn replace(api: Api, Json(targets): Json<Vec<Target>>) -> Result<StatusCode> {
     validate(&targets)?;
 
     // two replacements at once would each miss the rows the other inserts

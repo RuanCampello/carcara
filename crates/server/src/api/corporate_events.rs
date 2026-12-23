@@ -3,11 +3,7 @@ use super::{
     assets::Asset,
     trades::{self, PRICE_LIMIT, fits},
 };
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{Json, extract::Path, http::StatusCode};
 use carcara_core::position::{Event, Position};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -71,7 +67,7 @@ pub enum InvalidDetails {
     Auctioned,
 }
 
-pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Applied>>> {
+pub async fn list(api: Api) -> Result<Json<Vec<Applied>>> {
     let mut connection = api.db.acquire().await?;
     let events = trades::events(&mut connection, api.user_id, None).await?;
 
@@ -79,7 +75,7 @@ pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Applied>>> {
 }
 
 pub async fn update(
-    State(api): State<Api>,
+    api: Api,
     Path(id): Path<i64>,
     Json(details): Json<Details>,
 ) -> Result<StatusCode> {
@@ -148,6 +144,10 @@ impl Applied {
     }
 
     /// nothing when a later correction of the trades left no fraction to auction
+    pub const fn asset_id(&self) -> i64 {
+        self.asset.id
+    }
+
     pub fn auctioned(&self) -> Decimal {
         self.details.auctioned.filter(|_| !self.leftover.is_zero()).unwrap_or_default()
     }

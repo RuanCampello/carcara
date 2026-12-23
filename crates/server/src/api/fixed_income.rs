@@ -3,7 +3,7 @@ use super::{
     assets::{Asset, Product},
     trades::{self, Created, Trade},
 };
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{Json, http::StatusCode};
 use carcara_core::{
     accrual::{self, Indices, Point, Terms},
     position::Event,
@@ -75,7 +75,7 @@ pub enum InvalidFixedIncome {
 const ISSUER_LIMIT: usize = 60;
 const RATE_LIMIT: u64 = 1000;
 
-pub async fn list(State(api): State<Api>) -> Result<Json<Vec<FixedIncome>>> {
+pub async fn list(api: Api) -> Result<Json<Vec<FixedIncome>>> {
     let registered = sqlx::query_as(
         "select id, ticker, name, class::text, product, matures_on, invested
         from asset
@@ -96,7 +96,7 @@ pub async fn list(State(api): State<Api>) -> Result<Json<Vec<FixedIncome>>> {
 }
 
 pub async fn create(
-    State(api): State<Api>,
+    api: Api,
     Json(new): Json<NewFixedIncome>,
 ) -> Result<(StatusCode, Json<Created>)> {
     new.validate()?;
