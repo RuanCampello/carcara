@@ -113,10 +113,18 @@
 
   --animate-grow: grow 700ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 
+  --animate-rise: rise 600ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+
   @keyframes unfold {
     from {
       opacity: 0;
       transform: translateY(-8px);
+    }
+  }
+
+  @keyframes rise {
+    from {
+      height: 0;
     }
   }
 

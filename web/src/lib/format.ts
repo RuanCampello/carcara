@@ -9,6 +9,11 @@ const share = new Intl.NumberFormat("pt-BR", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
+const wholeReais = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
+const thousands = new Intl.NumberFormat("pt-BR", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 const wholeShare = new Intl.NumberFormat("pt-BR", { style: "percent" });
 const change = new Intl.NumberFormat("pt-BR", {
   style: "percent",
@@ -23,6 +28,13 @@ export const formatDecimal = decimal.format;
 export const formatShare = share.format;
 export const formatWholeShare = wholeShare.format;
 export const formatChange = change.format;
+/** without cents or the symbol, for the labels of a chart */
+export const formatWholeReais = wholeReais.format;
+
+/** turns 3512 into "3,5" */
+export function formatThousands(amount: number) {
+  return thousands.format(amount / 1000);
+}
 
 /** turns "2026-12-21" into "21/12" */
 export function formatShortDate(date: string) {
@@ -30,7 +42,22 @@ export function formatShortDate(date: string) {
   return `${day}/${month}`;
 }
 
-const months = "jan fev mar abr mai jun jul ago set out nov dez".split(" ");
+export const months = "jan fev mar abr mai jun jul ago set out nov dez".split(" ");
+
+export const monthNames = [
+  "Janeiro",
+  "Fevereiro",
+  "Março",
+  "Abril",
+  "Maio",
+  "Junho",
+  "Julho",
+  "Agosto",
+  "Setembro",
+  "Outubro",
+  "Novembro",
+  "Dezembro",
+];
 
 /** turns "2026-12-09" into "9 dez 2026" */
 export function formatDate(date: string) {
