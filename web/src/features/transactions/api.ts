@@ -1,4 +1,5 @@
-import type { Asset, AssetClass, Product } from "@/features/positions/api";
+import type { Asset, Product } from "@/features/positions/api";
+import type { SearchedClass } from "./types";
 
 export type FoundAsset = Asset & {
   last_close: { price: string; on: string } | null;
@@ -37,7 +38,7 @@ export type NewTrade = {
 
 export async function searchAssets(
   query: string,
-  assetClass: AssetClass | null,
+  assetClass: SearchedClass | null,
   signal: AbortSignal,
 ): Promise<FoundAsset[]> {
   const search = new URLSearchParams({ query, ...(assetClass && { class: assetClass }) });
@@ -51,6 +52,25 @@ export type Trade = Omit<NewTrade, "asset_id"> & { id: number; asset: Asset };
 export async function fetchTrades(signal: AbortSignal): Promise<Trade[]> {
   const response = await fetch("/api/trades", { signal });
   if (!response.ok) throw new Error(`GET /api/trades answered ${response.status}`);
+  return response.json();
+}
+
+/** what became, or would become, of each trade of a statement of B3 */
+export type ImportReport = {
+  added: number;
+  known: number;
+  derivatives: number;
+  unknown_tickers: string[];
+  /** sold more than was bought, so nothing of them is saved */
+  uncovered_tickers: string[];
+};
+
+/** answers null when the file is not such a statement */
+export async function importStatement(file: File, preview: boolean): Promise<ImportReport | null> {
+  const options = new URLSearchParams({ filename: file.name, preview: String(preview) });
+  const response = await fetch(`/api/imports?${options}`, { method: "POST", body: file });
+  if (response.status === 422) return null;
+  if (!response.ok) throw new Error(`POST /api/imports answered ${response.status}`);
   return response.json();
 }
 

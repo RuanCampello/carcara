@@ -4,12 +4,19 @@ import type { AssetClass, Product } from "@/features/positions/api";
 import { classLabels } from "@/features/positions/portfolio";
 import { formatDate, formatReais } from "@/lib/format";
 import { searchAssets, type FixedIncome, type FoundAsset, type NewTrade } from "./api";
-import { isProduct, products, typeLabel, typeMenu, type AssetType } from "./types";
+import {
+  isProduct,
+  products,
+  typeLabel,
+  typeMenu,
+  type AssetType,
+  type SearchedClass,
+} from "./types";
 
 /** an asset that exists, or a product to register a new one of */
 export type Choice = { asset: Omit<FoundAsset, "matches"> } | { product: Product };
 
-type Results = { query: string; type: AssetClass | null; found: FoundAsset[] | null };
+type Results = { query: string; type: SearchedClass | null; found: FoundAsset[] | null };
 
 type Option = { id: string; content: ReactNode; choose: () => void };
 
@@ -59,7 +66,8 @@ export function AssetSearch({
   const query = typed.trim();
   const product = isProduct(type) ? type : null;
   const assetClass = isProduct(type) ? null : type;
-  const searches = query !== "" && !product;
+  // there are few enough titles of the Tesouro to show them all
+  const searches = assetClass === "treasury" || (query !== "" && !product);
   const upToDate = results?.query === query && results.type === assetClass;
 
   useEffect(() => input.current?.focus(), []);
@@ -146,7 +154,10 @@ export function AssetSearch({
           aria-activedescendant={options[active] && `asset-${options[active].id}`}
           autoComplete="off"
           spellCheck={false}
-          placeholder={product ? "Emissor ou nome" : type ? "Ticker ou nome" : "Ticker, nome ou tipo"}
+          placeholder={product ? "Emissor ou nome" : type === "treasury"
+                ? "Selic, IPCA+, ano…"
+                : type
+                  ? "Ticker ou nome" : "Ticker, nome ou tipo"}
           value={typed}
           onChange={(event) => search(event.target.value)}
           onKeyDown={onKeyDown}
@@ -276,10 +287,13 @@ function foundGroups(
     groups.set(asset.class, [...(groups.get(asset.class) ?? []), asset]);
   }
 
-  return [...groups].map(([assetClass, assets]) => ({
-    label: results?.type ? countResults(assets) : classLabels[assetClass],
+  return [...groups].map(([assetClass, assets], index) => ({
+    label:
+      results?.type && results.type !== "treasury" ? countResults(assets) : classLabels[assetClass],
     action: results?.type
-      ? { label: "Ver todos os tipos", run: () => narrow(null) }
+      ? index === 0
+        ? { label: "Ver todos os tipos", run: () => narrow(null) }
+        : undefined
       : {
           label: `Ver só ${classLabels[assetClass]} (${assets[0].matches})`,
           run: () => narrow(assetClass),
@@ -359,7 +373,7 @@ function OptionRow({
 
 function Box({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-12 items-center gap-2.5 rounded-6 border border-strong bg-app px-3.5 focus-within:border-accent">
+    <div className="flex h-10 items-center gap-2.5 rounded-6 border border-strong bg-app px-3 focus-within:border-accent">
       <MagnifyingGlassIcon size={20} className="shrink-0 text-secondary" />
       {children}
     </div>
