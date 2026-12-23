@@ -1,5 +1,6 @@
 mod assets;
 mod fixed_income;
+mod income;
 mod positions;
 mod targets;
 mod trades;
@@ -53,6 +54,7 @@ pub async fn router(pool: PgPool) -> sqlx::Result<Router> {
         .route("/api/trades", get(trades::list).post(trades::create))
         .route("/api/trades/{id}", put(trades::update).delete(trades::delete))
         .route("/api/positions", get(positions::list))
+        .route("/api/income", get(income::list))
         .route("/api/targets", get(targets::list).put(targets::replace))
         .with_state(Api { db: pool, user_id }))
 }
@@ -583,6 +585,55 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../../migrations")]
+    async fn accrues_fixed_income_up_to_the_last_cdi_point(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        sqlx::query(
+            "insert into index_point values
+                ('cdi', '2026-12-11', 0.9), ('cdi', '2026-12-14', 0.05),
+                ('cdi', '2026-12-15', 0.04), ('cdi', '2026-12-16', 0.03),
+                ('ipca', '2026-10-01', 1), ('ipca', '2026-11-01', 0.5)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (rate, yields, applied_on, amount) in [
+            ("104", "cdi_percent", "2026-12-14", "3000"),
+            ("12.4", "fixed", "2026-12-14", "1000"),
+            ("6", "ipca_plus", "2026-11-16", "1000"),
+        ] {
+            let mut new = new_cdb();
+            new["rate"] = json!(rate);
+            new["yield"] = json!(yields);
+            new["applied_on"] = json!(applied_on);
+            new["amount"] = json!(amount);
+            let (status, body) = send_json(&router, Method::POST, "/api/fixed-income", new).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+        let id = fetch(&router, "/api/positions").await[0]["asset"]["id"].clone();
+        let redemption = json!({ "asset_id": id, "side": "sell", "traded_on": "2026-12-16",
+            "quantity": "1000", "price": "1.001" });
+        let (status, body) = trade(&router, redemption).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+
+        let positions = fetch(&router, "/api/positions").await;
+        let valued: Vec<_> = positions
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|held| json!([held["asset"]["name"], held["cost"], held["value"], held["gain"]]))
+            .collect();
+
+        assert_eq!(
+            json!(valued),
+            json!([
+                ["CDB Itaú 104% CDI", "2000", "2002.49701684", "2.49701684"],
+                ["CDB Itaú 12,4%", "1000", "1001.39256099", "1.39256099"],
+                ["CDB Itaú IPCA + 6%", "1000", "1006.01088232", "6.01088232"],
+            ])
+        );
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
     async fn refuses_invalid_fixed_income(pool: PgPool) {
         let router = router(pool.clone()).await.unwrap();
 
@@ -606,5 +657,60 @@ mod tests {
         let assets: i64 =
             sqlx::query_scalar("select count(*) from asset").fetch_one(&pool).await.unwrap();
         assert_eq!(assets, 0);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn pays_what_was_held_at_the_end_of_the_record_date(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let petr4 = asset(&pool, "PETR4", "PETROBRAS").await;
+        sqlx::query(
+            "with split as (
+                insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
+                values ($1, 'split', '2026-03-02', 2, 1)
+            )
+            insert into payout (asset_id, kind, record_date, pay_date, per_unit) values
+                ($1, 'dividend', '2026-01-02', '2026-01-20', 1),
+                ($1, 'dividend', '2026-01-05', '2026-02-20', 0.5),
+                ($1, 'jcp', '2026-02-05', '2026-03-20', 0.12345678),
+                ($1, 'jcp', '2026-02-05', '2026-04-20', 0.12345678),
+                ($1, 'dividend', '2026-03-02', null, 0.25),
+                ($1, 'dividend', '2026-04-06', '2026-05-20', 1)",
+        )
+        .bind(petr4)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (side, on, quantity) in [
+            ("buy", "2026-01-05", "100"),
+            ("sell", "2026-02-05", "40"),
+            ("sell", "2026-04-06", "120"),
+        ] {
+            let new = json!({ "asset_id": petr4, "side": side, "traded_on": on,
+                "quantity": quantity, "price": "10" });
+            let (status, body) = trade(&router, new).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+        let paid = |kind: &str,
+                    record: &str,
+                    pay: Value,
+                    per_unit: &str,
+                    held: &str,
+                    gross: &str| {
+            json!({
+                "asset": { "id": petr4, "ticker": "PETR4", "name": "PETROBRAS", "class": "stock", "product": null },
+                "kind": kind, "record_date": record, "pay_date": pay,
+                "per_unit": per_unit, "quantity": held, "gross": gross,
+            })
+        };
+
+        assert_eq!(
+            fetch(&router, "/api/income").await,
+            json!([
+                paid("dividend", "2026-03-02", Value::Null, "0.25", "120", "30"),
+                paid("jcp", "2026-02-05", json!("2026-04-20"), "0.12345678", "60", "7.4074068"),
+                paid("jcp", "2026-02-05", json!("2026-03-20"), "0.12345678", "60", "7.4074068"),
+                paid("dividend", "2026-01-05", json!("2026-02-20"), "0.5", "100", "50"),
+            ])
+        );
     }
 }
