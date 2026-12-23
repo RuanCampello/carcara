@@ -1,18 +1,23 @@
 import { CaretDownIcon } from "@phosphor-icons/react";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { Money } from "@/components/money";
 import type { Portfolio, Position } from "@/features/positions/portfolio";
 import { ScoreBar } from "@/features/scores/score-bar";
 import type { Score } from "@/features/scores/score";
 import { formatChange, formatQuantity, formatReais, formatShare } from "@/lib/format";
-import { appearsAfter, useSlidingRows } from "@/lib/sliding-rows";
+import { appearsAfter } from "@/lib/sliding-rows";
 
 /** for a bar that grows on load and moves to its new width when the data changes */
 const GROWS =
   "motion-safe:animate-grow motion-safe:[animation-delay:var(--delay)] motion-safe:transition-[width] motion-safe:duration-500";
 
+const ROW =
+  "grid grid-cols-[minmax(0,1fr)_100px_116px_116px_140px_172px_64px_64px_88px_112px] items-center border-default";
+
+const APPEARS =
+  "transition-colors motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]";
+
 export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
-  const table = useSlidingRows();
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const toggle = (id: string) =>
     setCollapsed((ids) => (ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id]));
@@ -26,46 +31,40 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
     position: largestShare(positions),
   };
 
-  // the borders are on the cells because a row does not take collapsed ones along when it moves
+  // a grid instead of a table, whose rows cannot open and close by height
   return (
     <div className="overflow-x-auto overflow-y-hidden rounded-10 border border-default bg-card">
-      <table
-        ref={table}
-        className="w-full min-w-280 table-fixed border-separate border-spacing-0 text-right whitespace-nowrap tabular-nums"
+      <div
+        role="table"
+        aria-label="Posições"
+        className="min-w-280 text-right whitespace-nowrap tabular-nums"
       >
-        <colgroup>
-          <col />
-          <col className="w-25" />
-          <col className="w-29" />
-          <col className="w-29" />
-          <col className="w-35" />
-          <col className="w-43" />
-          <col className="w-16" />
-          <col className="w-16" />
-          <col className="w-22" />
-          <col className="w-28" />
-        </colgroup>
-        <thead className="h-11 text-caption text-secondary">
-          <tr>
-            <th className="pl-5 text-left font-normal">Ativo</th>
-            <th className="font-normal">Quantidade</th>
-            <th className="font-normal">Preço médio</th>
-            <th className="font-normal">Preço atual</th>
-            <th className="font-normal">Saldo</th>
-            <th className="pl-3 text-left font-normal">Atual e ideal</th>
-            <th className="font-normal">Atual</th>
-            <th className="font-normal">Ideal</th>
-            <th className="font-normal">Retorno</th>
-            <th className="pr-5 font-normal">Nota</th>
-          </tr>
-        </thead>
+        <div role="row" className={`${ROW} h-11 text-caption text-secondary`}>
+          <span role="columnheader" className="pl-5 text-left">
+            Ativo
+          </span>
+          <span role="columnheader">Quantidade</span>
+          <span role="columnheader">Preço médio</span>
+          <span role="columnheader">Preço atual</span>
+          <span role="columnheader">Saldo</span>
+          <span role="columnheader" className="pl-3 text-left">
+            Atual e ideal
+          </span>
+          <span role="columnheader">Atual</span>
+          <span role="columnheader">Ideal</span>
+          <span role="columnheader">Retorno</span>
+          <span role="columnheader" className="pr-5">
+            Nota
+          </span>
+        </div>
         {categories.map((category) => {
           const open = !collapsed.includes(category.label);
           return (
-            <tbody key={category.label}>
-              <tr
+            <div key={category.label} role="rowgroup">
+              <div
+                role="row"
                 style={appearsAfter(0)}
-                className="relative h-13.5 *:border-t *:border-default bg-raised transition-colors hover:bg-track motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
+                className={`${ROW} ${APPEARS} relative h-13.5 border-t bg-raised hover:bg-track`}
               >
                 <GroupName
                   open={open}
@@ -77,63 +76,81 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
                   {category.label}
                 </GroupName>
                 <Figures {...category} scale={largest.category} level={0} />
-              </tr>
-              {open &&
-                category.subclasses.map((subclass) => {
+              </div>
+              <Collapsible open={open}>
+                {category.subclasses.map((subclass) => {
                   // cryptocurrencies have no subclasses, so a second heading would repeat the first
                   const headed = subclass.label !== category.label;
                   const open = !headed || !collapsed.includes(subclass.class);
-                  return [
-                    headed && (
-                      <tr
-                        key={subclass.class}
-                        style={appearsAfter(1)}
-                        className="relative h-11.5 *:border-t *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
-                      >
-                        <GroupName
-                          open={open}
-                          onToggle={() => toggle(subclass.class)}
-                          colour={subclass.colour}
-                          count={subclass.positions.length}
-                          className="pl-10 font-bold"
+                  return (
+                    <Fragment key={subclass.class}>
+                      {headed && (
+                        <div
+                          role="row"
+                          style={appearsAfter(1)}
+                          className={`${ROW} ${APPEARS} relative h-11.5 border-t hover:bg-raised/60`}
                         >
-                          {subclass.label}
-                        </GroupName>
-                        <Figures {...subclass} scale={largest.subclass} level={1} />
-                      </tr>
-                    ),
-                    open &&
-                      subclass.positions.map((position, index) => (
-                        <PositionRow
-                          key={position.id}
-                          position={position}
-                          scale={largest.position}
-                          colour={subclass.colour}
-                          order={index + 2}
-                        />
-                      )),
-                  ];
+                          <GroupName
+                            open={open}
+                            onToggle={() => toggle(subclass.class)}
+                            colour={subclass.colour}
+                            count={subclass.positions.length}
+                            className="pl-10 font-bold"
+                          >
+                            {subclass.label}
+                          </GroupName>
+                          <Figures {...subclass} scale={largest.subclass} level={1} />
+                        </div>
+                      )}
+                      <Collapsible open={open}>
+                        {subclass.positions.map((position, index) => (
+                          <PositionRow
+                            key={position.id}
+                            position={position}
+                            scale={largest.position}
+                            colour={subclass.colour}
+                            order={index + 2}
+                          />
+                        ))}
+                      </Collapsible>
+                    </Fragment>
+                  );
                 })}
-            </tbody>
+              </Collapsible>
+            </div>
           );
         })}
-        <tfoot>
-          <tr className="h-13 *:border-t *:border-strong">
-            <th colSpan={4} className="pl-5 text-left">
-              Total
-            </th>
-            <td className="font-bold">
-              <Money>{formatReais(portfolio.value)}</Money>
-            </td>
-            <td colSpan={2} className="font-bold">
-              100%
-            </td>
-            <td className="text-secondary">{categories[0].ideal === null ? "–" : "100%"}</td>
-            <td>{orDash(portfolio.change, formatChange)}</td>
-            <td />
-          </tr>
-        </tfoot>
-      </table>
+        <div role="row" className={`${ROW} h-13 border-t border-strong font-bold`}>
+          <span role="rowheader" className="col-span-4 pl-5 text-left">
+            Total
+          </span>
+          <span role="cell">
+            <Money>{formatReais(portfolio.value)}</Money>
+          </span>
+          <span role="cell" className="col-span-2">
+            100%
+          </span>
+          <span role="cell" className="font-normal text-secondary">
+            {categories[0].ideal === null ? "–" : "100%"}
+          </span>
+          <span role="cell" className="font-normal">
+            {orDash(portfolio.change, formatChange)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** stays in the page while closed, so that it can be reopened halfway through closing */
+function Collapsible({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <div
+      inert={!open}
+      data-closed={!open || undefined}
+      className="grid grid-rows-[1fr] overflow-hidden duration-300 ease-in-out data-closed:grid-rows-[0fr] data-closed:opacity-0 motion-safe:transition-[grid-template-rows,opacity]"
+    >
+      <div className="min-h-0">{children}</div>
     </div>
   );
 }
@@ -150,34 +167,36 @@ function PositionRow({
   order: number;
 }) {
   return (
-    <tr
+    <div
+      role="row"
       style={appearsAfter(order)}
-      className="h-11 *:border-t *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
+      className={`${ROW} ${APPEARS} h-11 border-t hover:bg-raised/60`}
     >
-      <th
+      <span
+        role="rowheader"
         title={position.name}
-        colSpan={position.quantity === null ? 4 : 1}
-        className="truncate pl-18 text-left font-normal"
+        data-wide={position.quantity === null || undefined}
+        className="truncate pl-18 text-left data-wide:col-span-4"
       >
         {position.label}
-      </th>
+      </span>
       {position.quantity !== null && (
         <>
-          <td>
+          <span role="cell">
             <Money mask="••••">{formatQuantity(position.quantity)}</Money>
-          </td>
-          <td>{orDash(position.averagePrice, formatReais)}</td>
-          <td>{orDash(position.lastPrice, formatReais)}</td>
+          </span>
+          <span role="cell">{orDash(position.averagePrice, formatReais)}</span>
+          <span role="cell">{orDash(position.lastPrice, formatReais)}</span>
         </>
       )}
       {position.hasPrice ? (
         <Figures {...position} scale={scale} colour={colour} level={2} />
       ) : (
-        <td colSpan={6} className="pr-5 text-secondary">
+        <span role="cell" className="col-span-6 pr-5 text-secondary">
           Sem cotação
-        </td>
+        </span>
       )}
-    </tr>
+    </div>
   );
 }
 
@@ -197,7 +216,7 @@ function GroupName({
   children: ReactNode;
 }) {
   return (
-    <th colSpan={4} className={`text-left ${className}`}>
+    <div role="rowheader" className={`col-span-4 text-left ${className}`}>
       <button
         type="button"
         aria-expanded={open}
@@ -207,7 +226,7 @@ function GroupName({
         <CaretDownIcon
           size={12}
           weight="bold"
-          className="transition-transform duration-200 group-aria-[expanded=false]:-rotate-90 motion-reduce:transition-none"
+          className="transition-transform duration-300 ease-in-out group-aria-[expanded=false]:-rotate-90 motion-reduce:transition-none"
         />
         <span className={`size-3 rounded-3 ${colour}`} />
         {children}
@@ -215,7 +234,7 @@ function GroupName({
           {count} {count === 1 ? "ativo" : "ativos"}
         </span>
       </button>
-    </th>
+    </div>
   );
 }
 
@@ -244,10 +263,10 @@ function Figures({
 
   return (
     <>
-      <td data-strong={strong || undefined} className="data-strong:font-bold">
+      <span role="cell" data-strong={strong || undefined} className="data-strong:font-bold">
         <Money>{formatReais(value)}</Money>
-      </td>
-      <td className="pl-3">
+      </span>
+      <div role="cell" className="pl-3">
         <div className="relative h-2.5 rounded-3 bg-track">
           <div style={width(share)} className={`h-full rounded-3 ${GROWS} ${colour}`} />
           {ideal !== null && (
@@ -256,20 +275,20 @@ function Figures({
             </div>
           )}
         </div>
-      </td>
-      <td data-strong={strong || undefined} className="data-strong:font-bold">
+      </div>
+      <span role="cell" data-strong={strong || undefined} className="data-strong:font-bold">
         {formatShare(share)}
-      </td>
-      <td className="text-secondary">{orDash(ideal, formatShare)}</td>
-      <td>{orDash(change, formatChange)}</td>
-      <td className="pr-5">
+      </span>
+      <span role="cell" className="text-secondary">{orDash(ideal, formatShare)}</span>
+      <span role="cell">{orDash(change, formatChange)}</span>
+      <span role="cell" className="pr-5">
         {score && (
           <span className="inline-flex items-center gap-2">
             <ScoreBar score={score} className="w-9" />
             <span className="w-5">{score.value}</span>
           </span>
         )}
-      </td>
+      </span>
     </>
   );
 }
