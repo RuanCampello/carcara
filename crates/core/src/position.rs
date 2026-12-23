@@ -1,10 +1,6 @@
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
-use std::{
-    error::Error,
-    fmt::{self, Display, Formatter},
-    num::NonZeroU32,
-};
+use std::num::NonZeroU32;
 
 /// how much of one asset is held and what it cost, fees included
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -20,7 +16,8 @@ pub struct Event {
 }
 
 /// a sale of more units than were held on its date
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("sold {} units on {on} while holding {}", sold.normalize(), held.normalize())]
 pub struct Oversold {
     pub on: NaiveDate,
     pub held: Decimal,
@@ -102,15 +99,6 @@ impl Change {
             Self::Buy { .. } => 1,
             Self::Sell { .. } => 2,
         }
-    }
-}
-
-impl Error for Oversold {}
-
-impl Display for Oversold {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let Self { on, held, sold } = self;
-        write!(f, "sold {sold} units on {on} while holding {held}")
     }
 }
 

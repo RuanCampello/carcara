@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 rust_decimal = "1.43.0"
+thiserror = "2.0.20"
