@@ -1,11 +1,12 @@
 import { PlusIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Dialog } from "@/components/dialog";
+import { Choices } from "@/components/fields";
 import { hasUnits } from "@/features/positions/api";
 import { AmountForm } from "./amount-form";
 import { fetchFixedIncome, type FixedIncome, type NewTrade, type Trade } from "./api";
 import { AssetSearch, ChosenAsset, type Choice } from "./asset-search";
-import { Choices, SaveFooter } from "./fields";
+import { SaveFooter } from "./fields";
 import { FixedIncomeForm } from "./fixed-income-form";
 import { sideLabels } from "./trade";
 import { isProduct, type AssetType } from "./types";

@@ -1,20 +1,11 @@
 import { CaretDownIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { DialogError, DialogForm } from "@/components/dialog";
+import { Choices, Field, FieldBox } from "@/components/fields";
 import type { Product } from "@/features/positions/api";
 import { parseDecimal } from "@/lib/decimal";
 import { createFixedIncome, type NewFixedIncome } from "./api";
-import {
-  Choices,
-  DateField,
-  DecimalField,
-  Field,
-  FieldBox,
-  PRICE_LIMIT,
-  SaveFooter,
-  isPastDate,
-  localToday,
-} from "./fields";
+import { DateField, DecimalField, PRICE_LIMIT, SaveFooter, isPastDate, localToday } from "./fields";
 import { useSave } from "./use-save";
 
 const yields: Record<NewFixedIncome["yield"], string> = {

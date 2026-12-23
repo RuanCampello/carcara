@@ -68,6 +68,11 @@ export function createTrade(trade: NewTrade) {
   return send("POST", "/api/trades", trade);
 }
 
+/** saves every trade, or none of them when one is refused */
+export function createTrades(trades: NewTrade[]) {
+  return send("POST", "/api/trades/batch", trades);
+}
+
 export function updateTrade(id: number, trade: NewTrade) {
   return send("PUT", `/api/trades/${id}`, trade);
 }
@@ -77,7 +82,7 @@ export function deleteTrade(id: number) {
 }
 
 /** answers the status: 201 or 204 when done, 404 when the trade is gone, 422 when it is refused */
-async function send(method: string, path: string, body?: NewTrade | NewFixedIncome) {
+async function send(method: string, path: string, body?: NewTrade | NewTrade[] | NewFixedIncome) {
   const response = await fetch(path, {
     method,
     headers: { "content-type": "application/json" },
