@@ -21,7 +21,7 @@ export function WeightBar({
           <div style={{ width: percent(added) }} className={`rounded-3 bg-inverse ${moves}`} />
         )}
       </div>
-      <div style={{ left: percent(ideal) }} className={`absolute -inset-y-1 w-0.75 bg-accent ${moves}`} />
+      <div style={{ left: percent(ideal) }} className={`absolute -inset-y-1 rounded-full border-l-3 border-accent outline outline-(--bg-card) ${moves}`} />
     </div>
   );
 }

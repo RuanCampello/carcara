@@ -209,7 +209,7 @@ export function Purchases({
           <ul className="flex gap-4 text-caption text-secondary">
             <LegendItem colour="w-3 rounded-3 bg-accent-45">hoje</LegendItem>
             <LegendItem colour="w-3 rounded-3 bg-inverse">com o aporte</LegendItem>
-            <LegendItem colour="w-0.75 bg-accent">ideal</LegendItem>
+            <LegendItem colour="w-0.75 rounded-full bg-accent">ideal</LegendItem>
           </ul>
           <div className="flex items-center gap-4 text-right tabular-nums">
             <p className="flex flex-col">
