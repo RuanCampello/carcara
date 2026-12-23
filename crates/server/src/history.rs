@@ -112,7 +112,7 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
 }
 
 impl DownloadError {
-    fn is_not_found(&self) -> bool {
+    pub fn is_not_found(&self) -> bool {
         matches!(self, Self::Http(error) if error.status() == Some(StatusCode::NOT_FOUND))
     }
 }
@@ -171,7 +171,7 @@ pub async fn with_retries<T>(
     }
 }
 
-async fn fetch_with_retries(
+pub async fn fetch_with_retries(
     client: &Client,
     url: &str,
     destination: &Path,

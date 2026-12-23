@@ -1,5 +1,6 @@
 mod api;
 mod b3;
+mod bonuses;
 mod history;
 mod indices;
 mod payouts;
@@ -68,7 +69,7 @@ async fn run() -> Result<(), Error> {
         Some("update-splits") => {
             let pool = connect().await?;
             migrate(&pool).await?;
-            Ok(splits::update(&pool).await?)
+            Ok(splits::update(&pool, Path::new("data/cvm")).await?)
         },
         Some("update-indices") => {
             let pool = connect().await?;

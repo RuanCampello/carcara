@@ -42,13 +42,14 @@ pub struct Listed {
     fees: Decimal,
 }
 
-/// a split or reverse split: every `denominator` units become `numerator`
+/// a split, reverse split or bonus: every `denominator` units become `numerator`
 #[derive(sqlx::FromRow)]
 struct Split {
     asset_id: i64,
     ex_date: NaiveDate,
     numerator: i32,
     denominator: i32,
+    unit_cost: Decimal,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, sqlx::Type)]
@@ -66,6 +67,8 @@ pub enum InvalidTrade {
     Date,
     #[error("quantity must be above 0 and below 10 billion, with up to 8 decimals")]
     Quantity,
+    #[error("this asset only comes in whole units")]
+    Fraction,
     #[error("price must be from 0 to below 100 million, with up to 8 decimals")]
     Price,
     #[error("fees must be from 0 to below 100 million, with up to 2 decimals")]
@@ -74,7 +77,7 @@ pub enum InvalidTrade {
 
 /// keep every cost far from the largest number a `Decimal` can hold
 const QUANTITY_LIMIT: u64 = 10_000_000_000;
-const PRICE_LIMIT: u64 = 100_000_000;
+pub const PRICE_LIMIT: u64 = 100_000_000;
 
 pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Listed>>> {
     let trades = sqlx::query_as(
@@ -136,6 +139,7 @@ pub async fn update(
             .fetch_optional(&mut *transaction)
             .await?
             .ok_or(Error::UnknownTrade(id))?;
+    trade.ensure_whole(&mut transaction).await?;
 
     let updated = sqlx::query(
         "update trade
@@ -204,8 +208,10 @@ pub async fn events(
     .await?;
 
     let splits: Vec<Split> = sqlx::query_as(
-        "select asset_id, ex_date, numerator, denominator
+        "select asset_id, ex_date, numerator, denominator,
+            coalesce(corporate_event.unit_cost, detail.unit_cost, 0) as unit_cost
         from corporate_event
+        left join corporate_event_detail as detail on event_id = id and user_id = $1
         where asset_id in (select asset_id from trade where user_id = $1)
             and ($2 is null or asset_id = $2)",
     )
@@ -261,6 +267,7 @@ impl Trade {
     /// does not check whether a sale is covered
     pub(super) async fn insert(&self, connection: &mut PgConnection, user_id: i64) -> Result<i64> {
         self.validate()?;
+        self.ensure_whole(connection).await?;
 
         sqlx::query_scalar(
             "insert into trade (user_id, asset_id, side, traded_on, quantity, price, fees)
@@ -279,6 +286,27 @@ impl Trade {
         .fetch_optional(connection)
         .await?
         .ok_or(Error::UnknownAsset(self.asset_id))
+    }
+
+    /// what is listed at B3 cannot be bought or sold by the fraction
+    async fn ensure_whole(&self, connection: &mut PgConnection) -> Result<()> {
+        if self.quantity.fract().is_zero() {
+            return Ok(());
+        }
+        let listed = sqlx::query_scalar(
+            "select exists (
+                select from asset where id = $1 and class in ('stock', 'etf', 'fii', 'bdr')
+            )",
+        )
+        .bind(self.asset_id)
+        .fetch_one(connection)
+        .await?;
+
+        if listed {
+            Err(InvalidTrade::Fraction.into())
+        } else {
+            Ok(())
+        }
     }
 
     fn validate(&self) -> Result<()> {
@@ -320,6 +348,7 @@ impl From<Split> for Event {
         let change = Change::Split {
             numerator: positive(split.numerator),
             denominator: positive(split.denominator),
+            unit_cost: split.unit_cost,
         };
         Self { on: split.ex_date, change }
     }

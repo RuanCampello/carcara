@@ -1,4 +1,5 @@
 mod assets;
+mod corporate_events;
 mod fixed_income;
 mod history;
 mod income;
@@ -38,6 +39,10 @@ enum Error {
     UnknownCriterion(i64),
     #[error("asset {0} does not exist")]
     UnknownAsset(i64),
+    #[error(transparent)]
+    InvalidDetails(#[from] corporate_events::InvalidDetails),
+    #[error("corporate event {0} does not exist, or not for the user's assets")]
+    UnknownCorporateEvent(i64),
     #[error("trade {0} does not exist")]
     UnknownTrade(i64),
     #[error(transparent)]
@@ -60,6 +65,8 @@ pub async fn router(pool: PgPool) -> sqlx::Result<Router> {
         .route("/api/trades", get(trades::list).post(trades::create))
         .route("/api/trades/{id}", put(trades::update).delete(trades::delete))
         .route("/api/trades/batch", post(trades::create_all))
+        .route("/api/corporate-events", get(corporate_events::list))
+        .route("/api/corporate-events/{id}", put(corporate_events::update))
         .route("/api/positions", get(positions::list))
         .route("/api/history", get(history::list))
         .route("/api/income", get(income::list))
@@ -99,13 +106,14 @@ impl Api {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, message) = match self {
-            Self::UnknownTrade(_) | Self::UnknownCriterion(_) => {
+            Self::UnknownTrade(_) | Self::UnknownCriterion(_) | Self::UnknownCorporateEvent(_) => {
                 (StatusCode::NOT_FOUND, self.to_string())
             },
             Self::InvalidTrade(_)
             | Self::InvalidFixedIncome(_)
             | Self::InvalidTargets(_)
             | Self::InvalidCriterion(_)
+            | Self::InvalidDetails(_)
             | Self::UnknownAsset(_)
             | Self::Oversold(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
             Self::Inconsistent { .. } | Self::Database(_) => {
@@ -265,6 +273,7 @@ mod tests {
             ("quantity", json!("0")),
             ("quantity", json!("-1")),
             ("quantity", json!("0.000000001")),
+            ("quantity", json!("1.5")),
             ("quantity", json!("10000000000")),
             ("price", json!("-1")),
             ("price", json!("100000000")),
@@ -278,6 +287,29 @@ mod tests {
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{new} {body}");
         }
         assert_eq!(fetch(&router, "/api/positions").await, json!([]));
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn takes_fractions_only_of_what_is_not_listed(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let petr4 = asset(&pool, "PETR4", "PETROBRAS").await;
+        let bitcoin: i64 = sqlx::query_scalar(
+            "insert into asset (class, ticker, name) values ('crypto', 'BTC', 'Bitcoin') returning id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let buy = |asset_id: i64, quantity: &str| {
+            json!({ "asset_id": asset_id, "side": "buy", "traded_on": "2026-01-05",
+                "quantity": quantity, "price": "10" })
+        };
+
+        assert_eq!(trade(&router, buy(bitcoin, "0.5")).await.0, StatusCode::CREATED);
+        let (status, created) = trade(&router, buy(petr4, "2.0")).await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        let (status, _) = edit(&router, &created["id"], buy(petr4, "2.5")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[sqlx::test(migrations = "../../migrations")]
@@ -868,7 +900,14 @@ mod tests {
             .iter()
             .map(|day| {
                 let round = |key: &str| (day[key].as_f64().unwrap() * 1e6).round() / 1e6;
-                json!([day["on"], round("value"), round("cost"), round("flow"), round("growth"), round("cdi")])
+                json!([
+                    day["on"],
+                    round("value"),
+                    round("cost"),
+                    round("flow"),
+                    round("growth"),
+                    round("cdi")
+                ])
             })
             .collect();
 
@@ -880,5 +919,66 @@ mod tests {
                 ["2026-01-07", 1000.0, 800.0, -100.0, 1.375, 1.001],
             ])
         );
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn completes_a_bonus_with_what_only_the_user_knows(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let itsa4 = asset(&pool, "ITSA4", "ITAUSA").await;
+        let id: i64 = sqlx::query_scalar(
+            "insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
+            values ($1, 'bonus', '2026-03-02', 5, 4), ($1, 'split', '2025-01-02', 2, 1)
+            returning id",
+        )
+        .bind(itsa4)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let bought = json!({ "asset_id": itsa4, "side": "buy", "traded_on": "2026-01-05",
+            "quantity": "10", "price": "12" });
+        trade(&router, bought).await;
+        let complete = async |id: i64, details: Value| {
+            let uri = format!("/api/corporate-events/{id}");
+            send_json(&router, Method::PUT, &uri, details).await.0
+        };
+
+        let events = fetch(&router, "/api/corporate-events").await;
+        assert_eq!(events.as_array().unwrap().len(), 1, "{events}");
+        assert_eq!(events[0]["held"], "10");
+        assert_eq!(events[0]["left"], "12");
+        assert_eq!(events[0]["leftover"], "0.5");
+        assert_eq!(events[0]["auctioned"], Value::Null);
+        assert_eq!(fetch(&router, "/api/positions").await[0]["cost"], "115.2");
+
+        let details = json!({ "unit_cost": "8", "auctioned": "5.9" });
+        assert_eq!(complete(id, details).await, StatusCode::NO_CONTENT);
+        assert_eq!(fetch(&router, "/api/positions").await[0]["cost"], "134.4");
+        let flow = |history: Value| {
+            history
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|day| day["flow"].as_f64().unwrap())
+                .sum::<f64>()
+        };
+        sqlx::query("insert into quote (asset_id, quoted_on, close) values ($1, '2026-03-02', 10)")
+            .bind(itsa4)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!((flow(fetch(&router, "/api/history").await) - 114.1).abs() < 1e-9);
+
+        // the declared value wins once it is known
+        sqlx::query("update corporate_event set unit_cost = 4 where id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(fetch(&router, "/api/positions").await[0]["cost"], "124.8");
+
+        let invalid = json!({ "unit_cost": null, "auctioned": "-1" });
+        assert_eq!(complete(id, invalid).await, StatusCode::UNPROCESSABLE_ENTITY);
+        let nothing = json!({ "unit_cost": null, "auctioned": null });
+        assert_eq!(complete(0, nothing).await, StatusCode::NOT_FOUND);
     }
 }

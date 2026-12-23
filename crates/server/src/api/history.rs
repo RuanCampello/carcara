@@ -1,4 +1,4 @@
-use super::{Api, Error, Result, fixed_income, income, trades};
+use super::{Api, Error, Result, corporate_events, fixed_income, income, trades};
 use axum::{Json, extract::State};
 use carcara_core::{
     accrual::{Indices, Point, Terms, Yield},
@@ -54,6 +54,7 @@ pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Snapshot>>> {
 
     let events = trades::events(&mut connection, api.user_id, None).await?;
     let received = income::received(&mut connection, api.user_id, &events).await?;
+    let applied = corporate_events::applied(&mut connection, api.user_id, &events).await?;
     let asset_ids: Vec<_> = events.keys().copied().collect();
     let terms = fixed_income::terms(&mut connection, &asset_ids).await?;
     let mut closes = closes(&mut connection, &asset_ids, since).await?;
@@ -92,6 +93,13 @@ pub async fn list(State(api): State<Api>) -> Result<Json<Vec<Snapshot>>> {
         let day = &mut days[dates.partition_point(|&date| date < traded_on)];
         day.bought += bought;
         day.received += sold;
+    }
+    for event in applied {
+        // counted when the fraction leaves, though the money takes some weeks to come
+        if let Some(day) = days.get_mut(dates.partition_point(|&date| date < event.ex_date())) {
+            day.received +=
+                f64::try_from(event.auctioned()).expect("an amount in reais fits a float");
+        }
     }
     for income in received {
         // the ones whose price has not dropped yet are left out

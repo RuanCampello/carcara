@@ -68,11 +68,7 @@ pub fn time_weighted(days: &[Day]) -> Vec<f64> {
         .collect()
 }
 
-fn quoted(
-    events: &[Event],
-    closes: &[Point],
-    days: &[NaiveDate],
-) -> Result<Vec<Worth>, Oversold> {
+fn quoted(events: &[Event], closes: &[Point], days: &[NaiveDate]) -> Result<Vec<Worth>, Oversold> {
     let mut position = Position::default();
     let mut events = events.iter().peekable();
     let mut closes = closes.iter().peekable();
@@ -221,6 +217,7 @@ mod tests {
         let split = Change::Split {
             numerator: NonZeroU32::new(2).unwrap(),
             denominator: NonZeroU32::MIN,
+            unit_cost: Decimal::ZERO,
         };
         let events = vec![
             sell("2026-01-08", "20"),

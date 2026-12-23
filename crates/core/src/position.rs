@@ -29,9 +29,12 @@ pub struct Oversold {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     /// every `denominator` units become `numerator`, so a reverse split has the smaller number on top
+    /// only listed assets have these, and B3 auctions the fraction of a unit that is left over
     Split {
         numerator: NonZeroU32,
         denominator: NonZeroU32,
+        /// what each new unit adds to the cost, above zero only for a bonus of declared value
+        unit_cost: Decimal,
     },
     Buy {
         quantity: Decimal,
@@ -71,10 +74,12 @@ impl Position {
     }
 
     pub(crate) fn apply(&mut self, Event { on, change }: Event) -> Result<(), Oversold> {
-        Ok(match change {
-            Change::Split { numerator, denominator } => {
-                self.quantity = self.quantity * Decimal::from(numerator.get())
+        match change {
+            Change::Split { numerator, denominator, unit_cost } => {
+                let exact = self.quantity * Decimal::from(numerator.get())
                     / Decimal::from(denominator.get());
+                self.cost += (exact - self.quantity).max(Decimal::ZERO) * unit_cost;
+                self.keep(exact.floor(), exact);
             },
             Change::Buy { quantity, price, fees } => {
                 assert!(quantity > Decimal::ZERO, "bought {quantity} units on {on}");
@@ -87,10 +92,16 @@ impl Position {
                 if sold > held {
                     return Err(Oversold { on, held, sold });
                 }
-                self.quantity -= sold;
-                self.cost = self.cost * self.quantity / held;
+                self.keep(held - sold, held);
             },
-        })
+        }
+        Ok(())
+    }
+
+    /// the units that leave take their part of the cost along
+    fn keep(&mut self, kept: Decimal, held: Decimal) {
+        self.cost = (self.cost * kept).checked_div(held).unwrap_or_default();
+        self.quantity = kept;
     }
 }
 
@@ -135,6 +146,7 @@ mod tests {
             Change::Split {
                 numerator: NonZeroU32::new(numerator).unwrap(),
                 denominator: NonZeroU32::new(denominator).unwrap(),
+                unit_cost: Decimal::ZERO,
             },
         )
     }
@@ -174,6 +186,22 @@ mod tests {
 
         assert_position(&[bought, split("2026-02-05", 4, 1)], "400", "1000", "2.5");
         assert_position(&[bought, split("2026-02-05", 1, 10)], "10", "1000", "100");
+    }
+
+    #[test]
+    fn splits_leave_only_whole_units() {
+        let bought = buy("2026-01-05", "5", "10", "0");
+
+        assert_position(&[bought, split("2026-02-05", 1, 2)], "2", "40", "20");
+        assert_position(
+            &[bought, split("2026-02-05", 1, 2), buy("2026-03-05", "2", "30", "0")],
+            "4",
+            "100",
+            "25",
+        );
+
+        let vanished = Position::from_events(vec![bought, split("2026-02-05", 1, 10)]).unwrap();
+        assert_eq!(vanished, Position::default());
     }
 
     #[test]
@@ -234,5 +262,26 @@ mod tests {
             }
         );
         assert_eq!(error.to_string(), "sold 101 units on 2026-02-05 while holding 100");
+    }
+
+    #[test]
+    fn a_bonus_adds_its_declared_value_to_the_cost() {
+        let bonus = Event {
+            on: "2025-12-19".parse().unwrap(),
+            change: Change::Split {
+                numerator: NonZeroU32::new(5).unwrap(),
+                denominator: NonZeroU32::new(4).unwrap(),
+                unit_cost: 8.into(),
+            },
+        };
+        let buy = Event {
+            on: "2025-01-02".parse().unwrap(),
+            change: Change::Buy { quantity: 10.into(), price: 12.into(), fees: Decimal::ZERO },
+        };
+
+        // 12.5 units that cost 140, and the half that is auctioned takes 5.6 along
+        let position = Position::from_events(vec![bonus, buy]).unwrap();
+        assert_eq!(position.quantity(), 12.into());
+        assert_eq!(position.cost(), Decimal::new(1344, 1));
     }
 }
