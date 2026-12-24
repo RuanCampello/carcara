@@ -10,10 +10,16 @@ matching as (
             when starts_with(name, query) then 3
             when strpos(name, ' ' || query) > 0 then 2
             when strpos(name, query) > 0 then 1
+            when former is not null then 1
             else 0
-        end as directness
+        end as directness, former
     from (
         select id, user_id, ticker, class, name as display_name,
+            (
+                select max(former_ticker.ticker) from former_ticker, input
+                where asset_id = asset.id and length(query) >= 4
+                    and starts_with(former_ticker.ticker, query)
+            ) as former,
             -- b3 only sends capitals without accents, unlike the names of what users register
             case when user_id is null then name else upper(unaccent(name)) end as name
         from asset
@@ -73,7 +79,7 @@ ranked as (
         first_value(score) over (partition by class order by score desc) as class_score
     from scored
 )
-select id, ticker, display_name as name, class::text, product, close, quoted_on, matches
+select id, ticker, display_name as name, class::text, product, close, quoted_on, matches, former
 from ranked
 left join fixed_income on fixed_income.asset_id = id
 where place <= $4

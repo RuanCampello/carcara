@@ -1,4 +1,6 @@
-use super::{Api, Error, Result, assets::Asset, corporate_events, fixed_income, income, trades};
+use super::{
+    Api, Error, Result, assets::Asset, corporate_events, fixed_income, income, maturities, trades,
+};
 use axum::Json;
 use carcara_core::{
     accrual::{Indices, Point, Terms, Yield},
@@ -170,6 +172,7 @@ impl Ledger {
         let events = trades::events(connection, user_id, None).await?;
         let received = income::received(connection, user_id, &events).await?;
         let applied = corporate_events::applied(connection, user_id, &events).await?;
+        let matured = maturities::received(connection, &events).await?;
         let asset_ids: Vec<_> = events.keys().copied().collect();
         let terms = fixed_income::terms(connection, &asset_ids).await?;
         let mut closes = closes(connection, &asset_ids, since).await?;
@@ -184,7 +187,7 @@ impl Ledger {
             .flatten()
             .chain(&indices.cdi)
             .map(|point| point.on)
-            .chain(moved.iter().map(|moved| moved.traded_on))
+            .chain(events.values().flatten().map(|event| event.on))
             .filter(|&date| date >= since)
             .collect();
         dates.sort_unstable();
@@ -217,6 +220,11 @@ impl Ledger {
             // counted when the fraction leaves, though the money takes some weeks to come
             if let Some(day) = ledger.day(event.asset_id(), event.ex_date()) {
                 day.received += reais(event.auctioned());
+            }
+        }
+        for matured in matured {
+            if let Some(day) = ledger.day(matured.asset_id(), matured.on()) {
+                day.received += reais(matured.amount());
             }
         }
         for income in received {

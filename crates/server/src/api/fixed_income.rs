@@ -3,6 +3,7 @@ use super::{
     assets::{Asset, Product},
     trades::{self, Created, Trade},
 };
+use crate::history;
 use axum::{Json, http::StatusCode};
 use carcara_core::{
     accrual::{self, Indices, Point, Terms},
@@ -85,10 +86,11 @@ pub async fn list(api: Api) -> Result<Json<Vec<FixedIncome>>> {
             from trade
             where trade.asset_id = asset.id
         ) held on invested > 0
-        where user_id = $1
+        where user_id = $1 and matures_on > $2
         order by matures_on, name",
     )
     .bind(api.user_id)
+    .bind(history::today())
     .fetch_all(&api.db)
     .await?;
 

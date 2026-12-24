@@ -52,6 +52,8 @@ pub struct Match {
     asset: Asset,
     last_close: Option<Close>,
     matches: i64,
+    /// the ticker it used to have, when that is what was searched for
+    former: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -59,6 +61,7 @@ struct MatchedAsset {
     #[sqlx(flatten)]
     quoted: QuotedAsset,
     matches: i64,
+    former: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -105,11 +108,12 @@ impl QuotedAsset {
 }
 
 impl From<MatchedAsset> for Match {
-    fn from(MatchedAsset { quoted, matches }: MatchedAsset) -> Self {
+    fn from(MatchedAsset { quoted, matches, former }: MatchedAsset) -> Self {
         Self {
             last_close: quoted.last_close(),
             asset: quoted.asset,
             matches,
+            former,
         }
     }
 }

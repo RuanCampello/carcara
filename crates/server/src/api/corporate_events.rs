@@ -32,8 +32,8 @@ pub struct Applied {
 /// what only the user knows, from the company's notice and the broker's statement
 #[derive(Serialize, Deserialize, sqlx::FromRow)]
 pub struct Details {
-    unit_cost: Option<Decimal>,
-    auctioned: Option<Decimal>,
+    pub unit_cost: Option<Decimal>,
+    pub auctioned: Option<Decimal>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -50,10 +50,10 @@ struct Stored {
     details: Details,
 }
 
-#[derive(Clone, Copy, Serialize, sqlx::Type)]
+#[derive(Clone, Copy, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "corporate_event_kind", rename_all = "snake_case")]
-enum Kind {
+pub enum Kind {
     Split,
     ReverseSplit,
     Bonus,
@@ -170,7 +170,7 @@ impl Applied {
 }
 
 impl Details {
-    fn validate(&self) -> std::result::Result<(), InvalidDetails> {
+    pub fn validate(&self) -> std::result::Result<(), InvalidDetails> {
         let is_valid = |value: Option<Decimal>, decimals| {
             value.is_none_or(|value| fits(value, PRICE_LIMIT, decimals))
         };

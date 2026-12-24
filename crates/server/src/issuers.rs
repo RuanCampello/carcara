@@ -65,7 +65,7 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
             coalesce(bool_or(has_old_payouts), false) as has_old_payouts
         from asset
         left join issuer on code = left(ticker, 4)
-        where user_id is null and id in (select asset_id from trade)
+        where user_id is null and ticker is not null and id in (select asset_id from trade)
         group by left(ticker, 4)
         having coalesce(max(checked_at) < now() - interval '20 hours', true)
             or bool_or(class = 'stock' and not has_old_payouts)

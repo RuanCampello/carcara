@@ -6,6 +6,7 @@ use crate::updates;
 use axum::{Json, body::Bytes, extract::Query};
 use carcara_core::position::Position;
 use carcara_importers::negotiation::{self, Statement};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,17 +71,25 @@ async fn store(
     let mut report = Report { derivatives, ..Report::default() };
     let tickers: Vec<_> =
         negotiations.iter().map(|negotiation| negotiation.ticker.as_str()).collect();
-    let assets: Vec<(String, i64)> =
-        sqlx::query_as("select ticker, id from asset where user_id is null and ticker = any($1)")
-            .bind(tickers)
-            .fetch_all(&mut *connection)
-            .await?;
-    let assets: BTreeMap<_, _> = assets.into_iter().collect();
-    let mut added: BTreeMap<&str, Vec<i64>> = BTreeMap::new();
+    // a ticker may have been of one asset up to some day, and of another since
+    let assets: Vec<(String, NaiveDate, i64)> = sqlx::query_as(
+        "select ticker, date '9999-12-31' as until, id from asset
+        where user_id is null and ticker = any($1)
+        union all
+        select ticker, until, asset_id from former_ticker where ticker = any($1)
+        order by until",
+    )
+    .bind(tickers)
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut added: BTreeMap<i64, (&str, Vec<i64>)> = BTreeMap::new();
     let mut seen: BTreeMap<String, u32> = BTreeMap::new();
 
     for negotiation in &negotiations {
-        let Some((ticker, &asset_id)) = assets.get_key_value(&negotiation.ticker) else {
+        let traded = assets
+            .iter()
+            .find(|(ticker, until, _)| *ticker == negotiation.ticker && negotiation.on <= *until);
+        let Some(&(_, _, asset_id)) = traded else {
             report.unknown_tickers.insert(negotiation.ticker.clone());
             continue;
         };
@@ -102,11 +111,11 @@ async fn store(
             .bind(id)
             .execute(&mut *connection)
             .await?;
-        added.entry(ticker).or_default().push(id);
+        added.entry(asset_id).or_insert((&negotiation.ticker, Vec::new())).1.push(id);
     }
 
-    for (ticker, trades) in added {
-        let events = trades::events(connection, user_id, Some(assets[ticker])).await?;
+    for (asset_id, (ticker, trades)) in added {
+        let events = trades::events(connection, user_id, Some(asset_id)).await?;
         if events.into_values().all(|events| Position::from_events(events).is_ok()) {
             report.added += trades.len();
             continue;

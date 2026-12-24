@@ -1,7 +1,10 @@
 use super::{Api, Error, Result, assets::Asset};
-use crate::updates;
+use crate::{history, updates};
 use axum::{Json, extract::Path, http::StatusCode};
-use carcara_core::position::{Change, Event, Position};
+use carcara_core::{
+    position::{Change, Event, Position},
+    treasury::{Kind, Title},
+};
 use carcara_importers::negotiation::{self, Negotiation};
 use chrono::{NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -12,13 +15,13 @@ use std::{collections::BTreeMap, num::NonZeroU32};
 /// a buy or a sell of one asset, as sent by the user and as stored
 #[derive(Deserialize, sqlx::FromRow)]
 pub struct Trade {
-    asset_id: i64,
-    side: Side,
-    traded_on: NaiveDate,
-    quantity: Decimal,
-    price: Decimal,
+    pub asset_id: i64,
+    pub side: Side,
+    pub traded_on: NaiveDate,
+    pub quantity: Decimal,
+    pub price: Decimal,
     #[serde(default)]
-    fees: Decimal,
+    pub fees: Decimal,
 }
 
 #[derive(Serialize)]
@@ -50,10 +53,18 @@ struct Split {
     unit_cost: Decimal,
 }
 
+/// when an asset is paid back, and how if it is a title of the tesouro direto
+#[derive(sqlx::FromRow)]
+struct Maturity {
+    asset_id: i64,
+    matures_on: NaiveDate,
+    kind: Option<String>,
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "trade_side", rename_all = "snake_case")]
-enum Side {
+pub enum Side {
     Buy,
     Sell,
 }
@@ -67,6 +78,8 @@ pub enum InvalidTrade {
     Quantity,
     #[error("this asset only comes in whole units")]
     Fraction,
+    #[error("this asset matured before traded_on")]
+    Matured,
     #[error("price must be from 0 to below 100 million, with up to 8 decimals")]
     Price,
     #[error("fees must be from 0 to below 100 million, with up to 2 decimals")]
@@ -130,6 +143,7 @@ pub async fn update(api: Api, Path(id): Path<i64>, Json(trade): Json<Trade>) -> 
             .await?
             .ok_or(Error::UnknownTrade(id))?;
     trade.ensure_whole(&mut transaction).await?;
+    trade.ensure_alive(&mut transaction).await?;
 
     let updated = sqlx::query(
         "update trade
@@ -181,7 +195,7 @@ pub async fn delete(api: Api, Path(id): Path<i64>) -> Result<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// the trades and splits of each asset the user has traded, or of one asset
+/// the trades, splits and maturity of each asset the user has traded, or of one asset
 pub async fn events(
     connection: &mut PgConnection,
     user_id: i64,
@@ -215,6 +229,24 @@ pub async fn events(
     let mut events: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for (asset_id, event) in trades.chain(splits) {
         events.entry(asset_id).or_default().push(event);
+    }
+
+    let today = history::today();
+    let maturities: Vec<Maturity> = sqlx::query_as(
+        "select asset_id, matures_on, kind
+        from (
+            select asset_id, matures_on, null as kind from fixed_income
+            union all
+            select asset_id, matures_on, kind from treasury_title
+        ) maturity
+        where asset_id = any($1)",
+    )
+    .bind(events.keys().copied().collect::<Vec<_>>())
+    .fetch_all(connection)
+    .await?;
+    for maturity in maturities {
+        let events = events.get_mut(&maturity.asset_id).expect("only asked for these");
+        maturity.apply(events, today);
     }
 
     Ok(events)
@@ -312,6 +344,7 @@ impl Trade {
     pub(super) async fn insert(&self, connection: &mut PgConnection, user_id: i64) -> Result<i64> {
         self.validate()?;
         self.ensure_whole(connection).await?;
+        self.ensure_alive(connection).await?;
 
         sqlx::query_scalar(
             "insert into trade (user_id, asset_id, side, traded_on, quantity, price, fees)
@@ -353,6 +386,30 @@ impl Trade {
         }
     }
 
+    /// a sale can come after the maturity, as it may be when the money came
+    async fn ensure_alive(&self, connection: &mut PgConnection) -> Result<()> {
+        if matches!(self.side, Side::Sell) {
+            return Ok(());
+        }
+        let matured = sqlx::query_scalar(
+            "select exists (
+                select from fixed_income where asset_id = $1 and matures_on <= $2
+                union all
+                select from treasury_title where asset_id = $1 and matures_on <= $2
+            )",
+        )
+        .bind(self.asset_id)
+        .bind(self.traded_on)
+        .fetch_one(connection)
+        .await?;
+
+        if matured {
+            Err(InvalidTrade::Matured.into())
+        } else {
+            Ok(())
+        }
+    }
+
     fn validate(&self) -> Result<()> {
         let ensure = |rule: bool, error: InvalidTrade| rule.then_some(()).ok_or(error);
 
@@ -363,6 +420,22 @@ impl Trade {
         ensure(fits(self.fees, PRICE_LIMIT, 2), InvalidTrade::Fees)?;
 
         Ok(())
+    }
+}
+
+impl Maturity {
+    fn apply(self, events: &mut Vec<Event>, today: NaiveDate) {
+        let Self { matures_on, kind, .. } = self;
+        if let Some(kind) = kind {
+            let kind = Kind::from_code(&kind).expect("only known kinds are stored");
+            events.extend(Title { kind, matures_on }.events(today));
+        }
+        if matures_on <= today {
+            // a redemption may be written some days late
+            let last = events.iter().map(|event| event.on).max();
+            let on = last.map_or(matures_on, |last| last.max(matures_on));
+            events.push(Event { on, change: Change::Mature });
+        }
     }
 }
 

@@ -18,8 +18,6 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
-    #[error("there are no quotes to update yet, run `carcara-server load-history` first")]
-    NoQuotes,
     #[error("could not download {url}: {source}")]
     Download { url: String, source: DownloadError },
     #[error("could not import {}: {source}", file.display())]
@@ -50,16 +48,22 @@ pub enum ImportError {
 
 const SOURCE: &str = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist";
 const FIRST_YEAR_IN_REAIS: i32 = 1994;
+/// a longer gap is filled with the files of whole years, as it takes fewer of them
+const LONGEST_GAP: TimeDelta = TimeDelta::days(30);
 const PARALLEL_DOWNLOADS: usize = 3;
 const ATTEMPTS: u32 = 5;
 
 /// loads every COTAHIST year into the database, downloading only the files
 /// missing from `directory`
 pub async fn load(pool: &PgPool, directory: &Path) -> Result<(), Error> {
+    load_since(pool, directory, FIRST_YEAR_IN_REAIS).await
+}
+
+async fn load_since(pool: &PgPool, directory: &Path, first_year: i32) -> Result<(), Error> {
     fs::create_dir_all(directory).await?;
     let client = client();
 
-    let files: Vec<PathBuf> = stream::iter(FIRST_YEAR_IN_REAIS..=Utc::now().year())
+    let files: Vec<PathBuf> = stream::iter(first_year..=Utc::now().year())
         .map(|year| download(&client, directory, year))
         .buffered(PARALLEL_DOWNLOADS)
         .try_collect()
@@ -77,18 +81,17 @@ pub async fn load(pool: &PgPool, directory: &Path) -> Result<(), Error> {
 }
 
 /// imports the daily COTAHIST files published since the latest stored quote,
-/// without keeping them in `directory`
+/// without keeping them in `directory`, or first the yearly ones after a long gap
 pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
-    let latest: Option<NaiveDate> = sqlx::query_scalar(
-        "select max(quoted_on)
-        from quote
-        join asset on asset.id = asset_id
-        where user_id is null and ticker is not null",
-    )
-    .fetch_one(pool)
-    .await?;
-    let latest = latest.ok_or(Error::NoQuotes)?;
     let today = today();
+    let latest = match latest_quote(pool).await? {
+        Some(day) if today - day <= LONGEST_GAP => day,
+        stopped => {
+            let year = stopped.map_or(FIRST_YEAR_IN_REAIS, |day| day.year());
+            load_since(pool, directory, year).await?;
+            latest_quote(pool).await?.expect("loading whole years leaves quotes")
+        },
+    };
     fs::create_dir_all(directory).await?;
     let client = client();
 
@@ -109,6 +112,17 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     }
 
     Ok(())
+}
+
+async fn latest_quote(pool: &PgPool) -> sqlx::Result<Option<NaiveDate>> {
+    sqlx::query_scalar(
+        "select max(quoted_on)
+        from quote
+        join asset on asset.id = asset_id
+        where user_id is null and ticker is not null",
+    )
+    .fetch_one(pool)
+    .await
 }
 
 impl DownloadError {
@@ -212,6 +226,10 @@ async fn import(pool: &PgPool, file: PathBuf) -> Result<u64, ImportError> {
         "insert into asset (class, ticker, name)
         select distinct on (ticker) class, ticker, name
         from staging
+        where not exists (
+            select from former_ticker
+            where former_ticker.ticker = staging.ticker and quoted_on <= until
+        )
         order by ticker, quoted_on desc
         on conflict (ticker) do update
         set class = excluded.class, name = excluded.name
@@ -222,10 +240,16 @@ async fn import(pool: &PgPool, file: PathBuf) -> Result<u64, ImportError> {
 
     let added = sqlx::query(
         "insert into quote (asset_id, quoted_on, close)
-        select asset.id, staging.quoted_on, staging.close
+        select coalesce(former.asset_id, asset.id), staging.quoted_on, staging.close
         from staging
-        join asset using (ticker)
-        where asset.user_id is null
+        left join lateral (
+            select asset_id from former_ticker
+            where former_ticker.ticker = staging.ticker and staging.quoted_on <= until
+            order by until
+            limit 1
+        ) former on true
+        left join asset on asset.ticker = staging.ticker and asset.user_id is null
+        where coalesce(former.asset_id, asset.id) is not null
         on conflict do nothing",
     )
     .execute(&mut *transaction)

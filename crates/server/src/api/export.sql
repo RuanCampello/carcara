@@ -2,7 +2,9 @@ select json_build_object(
     'trades', (
         select coalesce(json_agg(trade order by traded_on, id), '[]')
         from (
-            select trade.id, ticker, name, side, traded_on, trim_scale(quantity)::text as quantity,
+            -- `registered` is the `id` of what the user registered, as names may repeat
+            select trade.id, ticker, name,
+                case when asset.user_id is not null then asset.id end as registered, side, traded_on, trim_scale(quantity)::text as quantity,
                 trim_scale(price)::text as price, trim_scale(fees)::text as fees
             from trade
             join asset on asset.id = asset_id
@@ -12,8 +14,8 @@ select json_build_object(
     'fixed_income', (
         select coalesce(json_agg(title order by name), '[]')
         from (
-            select name, product, issuer, indexer, trim_scale(index_percent)::text as index_percent,
-                trim_scale(fixed_rate)::text as fixed_rate, matures_on
+            select id, name, class, product, issuer, indexer, trim_scale(index_percent)::text as index_percent,
+                trim_scale(fixed_rate)::text as fixed_rate, matures_on, liquidity_days
             from fixed_income
             join asset on asset.id = asset_id
             where user_id = $1
@@ -41,7 +43,9 @@ select json_build_object(
             select id, class, label, weight, archived, (
                 select coalesce(json_agg(answer order by answered_on), '[]')
                 from (
-                    select ticker, answered_on, met
+                    select ticker, name,
+                        case when asset.user_id is not null then asset.id end as registered,
+                        answered_on, met
                     from answer
                     join asset on asset.id = asset_id
                     where criterion_id = criterion.id

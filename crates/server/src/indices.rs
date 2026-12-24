@@ -2,9 +2,11 @@ use crate::{
     b3,
     history::{self, DownloadError},
 };
+use carcara_core::treasury::reference_month;
 use carcara_importers::{
     b3_index,
     sgs::{self, Point},
+    sidra,
 };
 use chrono::{Datelike, Months, NaiveDate};
 use reqwest::{Client, StatusCode};
@@ -33,6 +35,8 @@ pub enum Error {
     Download { code: &'static str, source: DownloadError },
     #[error("could not read the {code} points: {source}")]
     Answer { code: &'static str, source: sgs::Error },
+    #[error("could not read the ipca numbers: {0}")]
+    Numbers(#[from] sidra::Error),
     #[error("could not read the {code} closes: {source}")]
     Closes { code: &'static str, source: b3_index::Error },
 }
@@ -42,6 +46,10 @@ const SOURCE: &str = "https://api.bcb.gov.br/dados/serie";
 const NO_POINTS: &str = "Value(s) not found";
 // the longest window sgs answers for a daily series
 const WINDOW: Months = Months::new(10 * 12);
+pub const IPCA_NUMBER: &str = "ipca_number";
+const IPCA_NUMBERS: &str = "https://apisidra.ibge.gov.br/values/t/1737/n1/all/v/2266";
+/// what the titles of the tesouro count from
+const FIRST_IPCA_NUMBER: NaiveDate = NaiveDate::from_ymd_opt(2000, 6, 1).expect("valid date");
 const SERIES: [Series; 2] = [
     Series {
         code: "cdi",
@@ -105,6 +113,30 @@ pub async fn update_rates(pool: &PgPool) -> Result<(), Error> {
         }
         println!("{code}: {added} points added");
     }
+
+    Ok(())
+}
+
+/// stores the index numbers of the IPCA published since the latest stored one, as the exact
+/// ones say what the titles of the tesouro pay
+pub async fn update_ipca_numbers(pool: &PgPool) -> Result<(), Error> {
+    let next = latest(pool, IPCA_NUMBER)
+        .await?
+        .and_then(|latest| latest.checked_add_months(Months::new(1)))
+        .unwrap_or(FIRST_IPCA_NUMBER);
+    let last = reference_month(history::today());
+    if next > last {
+        return Ok(());
+    }
+
+    let url = format!("{IPCA_NUMBERS}/p/{}-{}", next.format("%Y%m"), last.format("%Y%m"));
+    let client = history::client();
+    let answer = history::with_retries(|| fetch(&client, &url))
+        .await
+        .map_err(|source| Error::Download { code: IPCA_NUMBER, source })?
+        .unwrap_or_else(|| "[]".to_owned());
+    let added = insert(pool, IPCA_NUMBER, &sidra::points(&answer)?).await?;
+    println!("{IPCA_NUMBER}: {added} points added");
 
     Ok(())
 }

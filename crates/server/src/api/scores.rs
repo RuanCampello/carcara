@@ -36,8 +36,8 @@ pub struct NewCriterion {
 /// what can change in a criterion without making its answers meaningless
 #[derive(Deserialize)]
 pub struct Wording {
-    label: String,
-    weight: i32,
+    pub label: String,
+    pub weight: i32,
 }
 
 #[derive(Deserialize)]
@@ -171,7 +171,7 @@ fn found(rows: u64, id: i64) -> Result<StatusCode> {
 }
 
 impl Wording {
-    fn validate(&self) -> std::result::Result<(), InvalidCriterion> {
+    pub fn validate(&self) -> std::result::Result<(), InvalidCriterion> {
         let ensure = |rule: bool, error| rule.then_some(()).ok_or(error);
 
         ensure(

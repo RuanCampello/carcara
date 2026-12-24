@@ -1,6 +1,10 @@
 use super::{Api, Error, Result, assets::Asset, positions::DECIMALS, trades};
 use axum::Json;
-use carcara_core::position::{Event, Position};
+use carcara_core::{
+    accrual,
+    position::{Change, Event, Position},
+    treasury,
+};
 use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -42,8 +46,11 @@ enum Kind {
     Dividend,
     Jcp,
     FiiIncome,
+    Interest,
+    Installment,
 }
 
+/// the tax on more than 50 thousand reais of dividends a month from one company is left out
 /// what JCP pays since Lei Complementar 224/2025, going by the day of payment
 const JCP_TAX: Decimal = Decimal::from_parts(175, 0, 0, false, 3);
 const JCP_TAX_UNTIL_2025: Decimal = Decimal::from_parts(15, 0, 0, false, 2);
@@ -78,11 +85,31 @@ pub async fn received(
     for payout in payouts {
         let asset_id = payout.asset.id;
         let held = events[&asset_id].iter().filter(|event| event.on <= payout.record_date);
-        let position = Position::from_events(held.copied().collect())
+        let mut held: Vec<_> = held.copied().collect();
+        let position = Position::from_events(held.clone())
             .map_err(|source| Error::Inconsistent { asset_id, source })?;
-        if !position.quantity().is_zero() {
-            income.push(Income::new(payout, position.quantity()));
+        if position.quantity().is_zero() {
+            continue;
         }
+        let tax = match payout.kind {
+            Kind::Dividend | Kind::FiiIncome => Decimal::ZERO,
+            Kind::Jcp => position.quantity() * payout.per_unit * payout.jcp_tax(),
+            Kind::Interest => payout.income_tax(&mut held, Decimal::ZERO),
+            Kind::Installment => {
+                let left = events[&asset_id].iter().find_map(|event| match event.change {
+                    Change::Installment { left }
+                        if event.on.pred_opt() == Some(payout.record_date) =>
+                    {
+                        Some(Decimal::from(left.get()))
+                    },
+                    _ => None,
+                });
+                let average = position.cost() / position.quantity();
+                let returned = left.map_or(Decimal::ZERO, |left| average / left);
+                payout.income_tax(&mut held, returned)
+            },
+        };
+        income.push(Income::new(payout, position.quantity(), tax));
     }
 
     Ok(income)
@@ -101,11 +128,10 @@ impl Income {
         self.gross - self.tax
     }
 
-    fn new(payout: Payout, quantity: Decimal) -> Self {
+    fn new(payout: Payout, quantity: Decimal, tax: Decimal) -> Self {
         let tidy = |value: Decimal| value.round_dp(DECIMALS).normalize();
         let Payout { asset, kind, record_date, pay_date, settled, per_unit } = payout;
         let gross = quantity * per_unit;
-        let paid_in = pay_date.unwrap_or(record_date).year();
 
         Self {
             asset,
@@ -116,18 +142,30 @@ impl Income {
             per_unit,
             quantity: tidy(quantity),
             gross: tidy(gross),
-            tax: tidy(gross * kind.tax(paid_in)),
+            tax: tidy(tax),
         }
     }
 }
 
-impl Kind {
-    /// leaves out the tax on more than 50 thousand reais of dividends a month from one company
-    const fn tax(self, year: i32) -> Decimal {
-        match self {
-            Self::Jcp if year < 2026 => JCP_TAX_UNTIL_2025,
-            Self::Jcp => JCP_TAX,
-            Self::Dividend | Self::FiiIncome => Decimal::ZERO,
+impl Payout {
+    fn jcp_tax(&self) -> Decimal {
+        match self.pay_date.unwrap_or(self.record_date).year() {
+            ..2026 => JCP_TAX_UNTIL_2025,
+            _ => JCP_TAX,
         }
+    }
+
+    /// by how long each application stayed, on what a unit pays beyond the money it gives back
+    fn income_tax(&self, held: &mut [Event], returned: Decimal) -> Decimal {
+        let paid_on = self.pay_date.unwrap_or(self.record_date);
+        let gain = (self.per_unit - returned).max(Decimal::ZERO);
+
+        accrual::lots(held)
+            .iter()
+            .map(|lot| {
+                let days = (paid_on - lot.applied_on).num_days();
+                lot.principal * gain * treasury::income_tax(days)
+            })
+            .sum()
     }
 }

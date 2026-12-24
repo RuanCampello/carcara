@@ -1,15 +1,25 @@
 mod api;
 mod b3;
 mod bonuses;
+mod cvm;
+mod fund_payouts;
 mod history;
 mod indices;
 mod issuers;
+mod renames;
 mod treasury;
 mod updates;
 
+use api::{Oauth, Provider, Registration};
 use sqlx::{PgPool, migrate::MigrateError, postgres::PgPoolOptions};
-use std::{env, io, net::Ipv4Addr, path::Path, process::ExitCode};
+use std::{
+    env, io,
+    net::{IpAddr, Ipv4Addr},
+    path::Path,
+    process::ExitCode,
+};
 use tokio::net::TcpListener;
+use tower_http::services::{ServeDir, ServeFile};
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
@@ -17,6 +27,12 @@ enum Error {
     MissingDatabaseUrl,
     #[error("PORT must be a port number, not `{0}`")]
     InvalidPort(String),
+    #[error("HOST must be an IP address, not `{0}`")]
+    InvalidHost(String),
+    #[error(
+        "PUBLIC_URL must be set to sign in with GitHub or Google, such as https://carcara.example.com"
+    )]
+    MissingPublicUrl,
     #[error("unknown command `{0}`, expected `migrate`, `load-history`, `update` or none to serve")]
     UnknownCommand(String),
     #[error("could not connect to the database: {0}")]
@@ -65,6 +81,24 @@ async fn run() -> Result<(), Error> {
     }
 }
 
+/// each provider is offered once both of its keys are set
+fn oauth() -> Result<Oauth, Error> {
+    let key = |name: &str| env::var(name).ok().filter(|key| !key.is_empty());
+    let clients: Vec<_> = [
+        (Provider::Github, "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"),
+        (Provider::Google, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"),
+    ]
+    .into_iter()
+    .filter_map(|(provider, id, secret)| Some(Registration::new(provider, key(id)?, key(secret)?)))
+    .collect();
+    let public_url = key("PUBLIC_URL");
+    if !clients.is_empty() && public_url.is_none() {
+        return Err(Error::MissingPublicUrl);
+    }
+
+    Ok(Oauth { clients, public_url: public_url.unwrap_or_default() })
+}
+
 async fn connect() -> Result<PgPool, Error> {
     let url = env::var("DATABASE_URL").map_err(|_| Error::MissingDatabaseUrl)?;
 
@@ -84,9 +118,18 @@ async fn serve(pool: PgPool) -> Result<(), Error> {
         Ok(port) => port.parse().map_err(|_| Error::InvalidPort(port))?,
         Err(_) => DEFAULT_PORT,
     };
+    let host = match env::var("HOST") {
+        Ok(host) => host.parse().map_err(|_| Error::InvalidHost(host))?,
+        Err(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+    };
     let open = env::var("OPEN_SIGN_UP").is_ok_and(|value| value == "true");
-    let router = api::router(pool.clone(), open).await.map_err(Error::FirstUser)?;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let mut router = api::router(pool.clone(), open, oauth()?).await.map_err(Error::FirstUser)?;
+    // in development vite serves these
+    if let Ok(directory) = env::var("WEB_DIR") {
+        let page = ServeFile::new(Path::new(&directory).join("index.html"));
+        router = router.fallback_service(ServeDir::new(directory).fallback(page));
+    }
+    let listener = TcpListener::bind((host, port)).await?;
     println!("listening on http://{}", listener.local_addr()?);
 
     tokio::select! {

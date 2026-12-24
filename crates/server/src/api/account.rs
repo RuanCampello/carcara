@@ -1,4 +1,4 @@
-use super::{Api, App, Error, Result};
+use super::{Api, App, Error, Result, attempts::Attempts, oauth::Provider};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier, password_hash::phc::PasswordHash};
 use axum::{
     Json,
@@ -12,20 +12,25 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
-use std::sync::LazyLock;
+use sqlx::{PgConnection, PgPool};
+use std::{sync::LazyLock, time::Instant};
 use tokio::{sync::Semaphore, task};
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Account {
     name: String,
     email: String,
+    has_password: bool,
+    /// the ways in without it
+    linked: Vec<Provider>,
 }
 
 #[derive(Serialize)]
 pub struct Session {
     account: Option<Account>,
     can_sign_up: bool,
+    /// the ways in without a password that this server offers
+    providers: Vec<Provider>,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +54,8 @@ pub struct Credentials {
 
 #[derive(Deserialize)]
 pub struct NewPassword {
+    /// not asked from who never had one
+    #[serde(default)]
     current: String,
     new: String,
 }
@@ -64,6 +71,8 @@ pub enum InvalidAccount {
 }
 
 const COOKIE_NAME: &str = "carcara";
+/// what is stored for who only comes in through a provider, as it is the hash of nothing
+pub const NO_PASSWORD: &str = "none";
 const DAYS: i32 = 90;
 /// each password being checked takes 19 MiB, so a flood of them has to wait
 static HASHING: Semaphore = Semaphore::const_new(2);
@@ -73,16 +82,22 @@ static NOBODY: LazyLock<String> = LazyLock::new(|| hash("nobody"));
 pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<Session>> {
     let account = match signed_in(&app.db, &headers).await? {
         Some(id) => Some(
-            sqlx::query_as("select name, email from users where id = $1")
-                .bind(id)
-                .fetch_one(&app.db)
-                .await?,
+            sqlx::query_as(
+                "select name, email, password_hash <> $2 as has_password,
+                    array(select provider from identity where user_id = $1 order by 1) as linked
+                from users
+                where id = $1",
+            )
+            .bind(id)
+            .bind(NO_PASSWORD)
+            .fetch_one(&app.db)
+            .await?,
         ),
         None => None,
     };
     let can_sign_up = app.open || is_unclaimed(&app.db).await?;
 
-    Ok(Json(Session { account, can_sign_up }))
+    Ok(Json(Session { account, can_sign_up, providers: app.oauth.providers() }))
 }
 
 /// the first account takes over what was registered before there were accounts
@@ -98,33 +113,47 @@ pub async fn sign_up(
     }
     let hash = hashed(password).await;
 
+    let mut connection = app.db.acquire().await?;
+    let user_id = open(&mut connection, app.open, &name, &email, &hash).await?;
+
+    Ok((StatusCode::CREATED, start_session(&app.db, user_id, &headers).await?))
+}
+
+/// the account that waits for the first person or, if anyone can have one, a new one
+pub(super) async fn open(
+    connection: &mut PgConnection,
+    is_open: bool,
+    name: &str,
+    email: &str,
+    hash: &str,
+) -> Result<i64> {
+    let email = normalised(email);
     let claimed: Option<i64> = sqlx::query_scalar(
         "update users set name = $1, email = $2, password_hash = $3
         where password_hash = ''
         returning id",
     )
-    .bind(&name)
+    .bind(name)
     .bind(&email)
-    .bind(&hash)
-    .fetch_optional(&app.db)
+    .bind(hash)
+    .fetch_optional(&mut *connection)
     .await?;
-    let user_id = match claimed {
-        Some(id) => id,
-        None if !app.open => return Err(Error::SignUpClosed),
+
+    match claimed {
+        Some(id) => Ok(id),
+        None if !is_open => Err(Error::SignUpClosed),
         None => sqlx::query_scalar(
             "insert into users (name, email, password_hash) values ($1, $2, $3)
             on conflict (email) do nothing
             returning id",
         )
-        .bind(&name)
+        .bind(name)
         .bind(&email)
-        .bind(&hash)
-        .fetch_optional(&app.db)
+        .bind(hash)
+        .fetch_optional(connection)
         .await?
-        .ok_or(Error::EmailTaken)?,
-    };
-
-    Ok((StatusCode::CREATED, start_session(&app.db, user_id, &headers).await?))
+        .ok_or(Error::EmailTaken),
+    }
 }
 
 pub async fn sign_in(
@@ -132,15 +161,23 @@ pub async fn sign_in(
     headers: HeaderMap,
     Json(Credentials { email, password }): Json<Credentials>,
 ) -> Result<impl IntoResponse> {
-    let found: Option<(i64, String)> =
-        sqlx::query_as("select id, password_hash from users where email = $1")
-            .bind(normalised(&email))
-            .fetch_optional(&app.db)
-            .await?;
+    let email = normalised(&email);
+    ensure_can_try(&app.attempts, &email)?;
+    let found: Option<(i64, String)> = sqlx::query_as(
+        "select id, password_hash from users where email = $1 and password_hash <> $2",
+    )
+    .bind(&email)
+    .bind(NO_PASSWORD)
+    .fetch_optional(&app.db)
+    .await?;
     let (id, hash) = found.map_or_else(|| (None, NOBODY.clone()), |(id, hash)| (Some(id), hash));
 
     let is_right = matches(password, hash).await;
-    let id = id.filter(|_| is_right).ok_or(Error::WrongPassword)?;
+    let Some(id) = id.filter(|_| is_right) else {
+        app.attempts.failed(&email, Instant::now());
+        return Err(Error::WrongPassword);
+    };
+    app.attempts.succeeded(&email);
 
     Ok((StatusCode::NO_CONTENT, start_session(&app.db, id, &headers).await?))
 }
@@ -153,7 +190,7 @@ pub async fn sign_out(State(app): State<App>, headers: HeaderMap) -> Result<impl
             .await?;
     }
 
-    Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, cookie("", 0, &headers))]))
+    Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, cookie(COOKIE_NAME, "", 0, &headers))]))
 }
 
 pub async fn update(api: Api, Json(profile): Json<Profile>) -> Result<StatusCode> {
@@ -177,17 +214,24 @@ pub async fn update(api: Api, Json(profile): Json<Profile>) -> Result<StatusCode
 
 /// signs out everywhere else
 pub async fn change_password(
+    State(app): State<App>,
     api: Api,
     headers: HeaderMap,
     Json(NewPassword { current, new }): Json<NewPassword>,
 ) -> Result<StatusCode> {
     validate_password(&new)?;
-    let hash: String = sqlx::query_scalar("select password_hash from users where id = $1")
-        .bind(api.user_id)
-        .fetch_one(&api.db)
-        .await?;
-    if !matches(current, hash).await {
-        return Err(Error::WrongPassword);
+    let (email, hash): (String, String) =
+        sqlx::query_as("select email, password_hash from users where id = $1")
+            .bind(api.user_id)
+            .fetch_one(&api.db)
+            .await?;
+    if hash != NO_PASSWORD {
+        ensure_can_try(&app.attempts, &email)?;
+        if !matches(current, hash).await {
+            app.attempts.failed(&email, Instant::now());
+            return Err(Error::WrongPassword);
+        }
+        app.attempts.succeeded(&email);
     }
     let hash = hashed(new).await;
 
@@ -214,7 +258,7 @@ async fn is_unclaimed(db: &PgPool) -> sqlx::Result<bool> {
         .await
 }
 
-async fn signed_in(db: &PgPool, headers: &HeaderMap) -> sqlx::Result<Option<i64>> {
+pub async fn signed_in(db: &PgPool, headers: &HeaderMap) -> sqlx::Result<Option<i64>> {
     let Some(token) = token(headers) else {
         return Ok(None);
     };
@@ -226,14 +270,12 @@ async fn signed_in(db: &PgPool, headers: &HeaderMap) -> sqlx::Result<Option<i64>
 }
 
 /// only the hash of the token is stored, so that reading the database signs nobody in
-async fn start_session(
+pub async fn start_session(
     db: &PgPool,
     user_id: i64,
     headers: &HeaderMap,
 ) -> sqlx::Result<[(axum::http::HeaderName, String); 1]> {
-    let mut bytes = [0; 32];
-    getrandom::fill(&mut bytes).expect("the system has randomness");
-    let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let token = random_token();
 
     sqlx::query(
         "with expired as (delete from session where expires_at < now())
@@ -246,11 +288,11 @@ async fn start_session(
     .execute(db)
     .await?;
 
-    Ok([(SET_COOKIE, cookie(&token, DAYS * 24 * 60 * 60, headers))])
+    Ok([(SET_COOKIE, cookie(COOKIE_NAME, &token, DAYS * 24 * 60 * 60, headers))])
 }
 
 /// out of reach of scripts and of other sites, and of plain http when the server is behind https
-fn cookie(token: &str, seconds: i32, headers: &HeaderMap) -> String {
+pub fn cookie(name: &str, value: &str, seconds: i32, headers: &HeaderMap) -> String {
     let is_https = headers.get("x-forwarded-proto").is_some_and(|scheme| scheme == "https");
     let secure = if is_https {
         "; Secure"
@@ -258,16 +300,34 @@ fn cookie(token: &str, seconds: i32, headers: &HeaderMap) -> String {
         ""
     };
 
-    format!("{COOKIE_NAME}={token}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Lax{secure}")
+    format!("{name}={value}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Lax{secure}")
+}
+
+fn ensure_can_try(attempts: &Attempts, email: &str) -> Result<()> {
+    match attempts.wait(email, Instant::now()) {
+        Some(wait) => Err(Error::TooManyAttempts(wait)),
+        None => Ok(()),
+    }
+}
+
+pub fn random_token() -> String {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).expect("the system has randomness");
+
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn token(headers: &HeaderMap) -> Option<&str> {
+    cookie_value(headers, COOKIE_NAME)
+}
+
+pub fn cookie_value<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|cookies| cookies.to_str().ok())
         .flat_map(|cookies| cookies.split(';'))
-        .find_map(|cookie| cookie.trim().strip_prefix(COOKIE_NAME)?.strip_prefix('='))
+        .find_map(|cookie| cookie.trim().strip_prefix(name)?.strip_prefix('='))
 }
 
 fn digest(token: &str) -> Vec<u8> {

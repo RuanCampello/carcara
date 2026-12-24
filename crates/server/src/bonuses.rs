@@ -1,5 +1,5 @@
-use crate::history::{self, DownloadError};
-use carcara_importers::cvm::{self, Bonus, Capital};
+use crate::cvm::{self, ReadError, Yearly};
+use carcara_importers::cvm::{Bonus, Capital};
 use chrono::{Datelike, NaiveDate};
 use reqwest::Client;
 use rust_decimal::Decimal;
@@ -7,12 +7,11 @@ use sqlx::PgPool;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::{self, BufReader},
-    path::{Path, PathBuf},
+    io::BufReader,
+    path::Path,
     time::Duration,
 };
-use tokio::{fs, task};
-use zip::{ZipArchive, result::ZipError};
+use zip::ZipArchive;
 
 /// a bonus whose declared value is still unknown
 #[derive(sqlx::FromRow)]
@@ -29,33 +28,24 @@ struct Undeclared {
 /// the quarterly (ITR) or the yearly (DFP) reports of every company in a year
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Reports {
-    form: &'static str,
+    form: Form,
     year: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Form {
+    Yearly,
+    Quarterly,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
-    Io(#[from] io::Error),
-    #[error(transparent)]
     Database(#[from] sqlx::Error),
-    #[error("could not download {url}: {source}")]
-    Download { url: String, source: DownloadError },
-    #[error("could not read {}: {source}", file.display())]
-    Read { file: PathBuf, source: ReadError },
+    #[error(transparent)]
+    Reports(#[from] cvm::Error),
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ReadError {
-    #[error(transparent)]
-    Io(#[from] io::Error),
-    #[error(transparent)]
-    Zip(#[from] ZipError),
-    #[error(transparent)]
-    Cvm(#[from] cvm::Error),
-}
-
-const SOURCE: &str = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC";
 const FIRST_YEAR: i32 = 2011;
 /// companies still file and correct the reports of the last two years
 const REFRESH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -96,20 +86,13 @@ pub async fn update(pool: &PgPool, client: &Client, directory: &Path) -> Result<
         bonuses.iter().flat_map(|bonus| Reports::around(bonus.ex_date)).collect();
     let wanted: Vec<_> = bonuses.iter().map(|bonus| bonus.cvm_code).collect();
 
-    fs::create_dir_all(directory).await?;
     let mut capitals: BTreeMap<i32, Vec<Capital>> = BTreeMap::new();
     for reports in needed {
-        let Some(file) = reports.download(client, directory).await? else {
+        let Some(file) = reports.file().download(client, directory).await? else {
             continue;
         };
         let codes = wanted.clone();
-        let (file, read) = task::spawn_blocking(move || {
-            let read = reports.read(&file, &codes);
-            (file, read)
-        })
-        .await
-        .expect("reading should not panic");
-        for (code, quarters) in read.map_err(|source| Error::Read { file, source })? {
+        for (code, quarters) in cvm::blocking(file, move |file| reports.read(file, &codes)).await? {
             capitals.entry(code).or_default().extend(quarters);
         }
     }
@@ -156,38 +139,23 @@ impl Reports {
     fn around(day: NaiveDate) -> [Self; 3] {
         let year = day.year();
         [
-            Self { form: "DFP", year: year - 1 },
-            Self { form: "ITR", year },
-            Self { form: "DFP", year },
+            Self { form: Form::Yearly, year: year - 1 },
+            Self { form: Form::Quarterly, year },
+            Self { form: Form::Yearly, year },
         ]
     }
 
-    /// `None` when the year has not been published yet
-    async fn download(self, client: &Client, directory: &Path) -> Result<Option<PathBuf>, Error> {
-        let Self { form, year } = self;
-        let name = format!("{}_cia_aberta_{year}.zip", form.to_lowercase());
-        let file = directory.join(&name);
-        if let Ok(metadata) = fs::metadata(&file).await {
-            let is_final = year < history::today().year() - 1;
-            if is_final || metadata.modified()?.elapsed().is_ok_and(|age| age < REFRESH) {
-                return Ok(Some(file));
-            }
-        }
+    fn file(self) -> Yearly {
+        let (form, prefix) = match self.form {
+            Form::Quarterly => ("CIA_ABERTA/DOC/ITR", "itr_cia_aberta"),
+            Form::Yearly => ("CIA_ABERTA/DOC/DFP", "dfp_cia_aberta"),
+        };
 
-        let url = format!("{SOURCE}/{form}/DADOS/{name}");
-        let partial = file.with_extension("part");
-        match history::fetch_with_retries(client, &url, &partial).await {
-            Ok(()) => {
-                fs::rename(&partial, &file).await?;
-                Ok(Some(file))
-            },
-            Err(source) if source.is_not_found() => Ok(None),
-            Err(source) => Err(Error::Download { url, source }),
-        }
+        Yearly { form, prefix, year: self.year, refresh: REFRESH }
     }
 
     fn read(self, file: &Path, wanted: &[i32]) -> Result<BTreeMap<i32, Vec<Capital>>, ReadError> {
-        let prefix = format!("{}_cia_aberta", self.form.to_lowercase());
+        let Yearly { prefix, .. } = self.file();
         let open = |table: &str| -> Result<_, ReadError> {
             let archive = ZipArchive::new(File::open(file)?)?;
             Ok((archive, format!("{prefix}_{table}_{}.csv", self.year)))
@@ -195,7 +163,7 @@ impl Reports {
         let (mut balances, balances_name) = open("BPP_ind")?;
         let (mut counts, counts_name) = open("composicao_capital")?;
 
-        Ok(cvm::capitals(
+        Ok(carcara_importers::cvm::capitals(
             BufReader::new(balances.by_name(&balances_name)?),
             BufReader::new(counts.by_name(&counts_name)?),
             wanted,

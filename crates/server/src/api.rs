@@ -1,16 +1,21 @@
 mod account;
 mod assets;
+mod attempts;
 mod corporate_events;
 mod export;
 mod fixed_income;
 mod history;
 mod imports;
 mod income;
+mod maturities;
+mod oauth;
 mod positions;
+mod restore;
 mod scores;
 mod targets;
 mod trades;
 
+use attempts::Attempts;
 use axum::{
     Json, Router,
     extract::DefaultBodyLimit,
@@ -20,14 +25,18 @@ use axum::{
 };
 use carcara_core::position::Oversold;
 use carcara_importers::negotiation;
+pub use oauth::{Oauth, Provider, Registration};
 use serde_json::json;
 use sqlx::{PgPool, Postgres, Transaction};
+use std::{sync::Arc, time::Duration};
 
 #[derive(Clone)]
 struct App {
     db: PgPool,
     /// lets anyone create an account, and not only the first person
     open: bool,
+    oauth: Arc<Oauth>,
+    attempts: Arc<Attempts>,
 }
 
 /// what the routes of a signed in user need: the database and whose data to use
@@ -42,6 +51,12 @@ enum Error {
     SignedOut,
     #[error("wrong e-mail or password")]
     WrongPassword,
+    #[error("too many wrong passwords, try again in {} seconds", .0.as_secs())]
+    TooManyAttempts(Duration),
+    #[error("this server does not offer this way in")]
+    UnknownProvider,
+    #[error("there would be no way in left, create a password first")]
+    LastWayIn,
     #[error("this server does not take new accounts")]
     SignUpClosed,
     #[error("there is already an account with this e-mail")]
@@ -60,6 +75,8 @@ enum Error {
     UnknownCriterion(i64),
     #[error(transparent)]
     UnreadableStatement(#[from] negotiation::Error),
+    #[error("this is not a backup of carcará: {0}")]
+    UnreadableBackup(#[source] serde_json::Error),
     #[error("asset {0} does not exist")]
     UnknownAsset(i64),
     #[error(transparent)]
@@ -82,7 +99,7 @@ type Result<T> = std::result::Result<T, Error>;
 /// far above what decades of trades take
 const STATEMENT_LIMIT: usize = 10 * 1024 * 1024;
 
-pub async fn router(pool: PgPool, open: bool) -> sqlx::Result<Router> {
+pub async fn router(pool: PgPool, open: bool, oauth: Oauth) -> sqlx::Result<Router> {
     create_first_user(&pool).await?;
 
     Ok(Router::new()
@@ -92,6 +109,8 @@ pub async fn router(pool: PgPool, open: bool) -> sqlx::Result<Router> {
         )
         .route("/api/account", post(account::sign_up).put(account::update))
         .route("/api/account/password", put(account::change_password))
+        .route("/api/oauth/{provider}", get(oauth::start).delete(oauth::unlink))
+        .route("/api/oauth/{provider}/callback", get(oauth::finish))
         .route("/api/assets", get(assets::search))
         .route("/api/fixed-income", get(fixed_income::list).post(fixed_income::create))
         .route("/api/trades", get(trades::list).post(trades::create))
@@ -104,6 +123,11 @@ pub async fn router(pool: PgPool, open: bool) -> sqlx::Result<Router> {
             post(imports::create).layer(DefaultBodyLimit::max(STATEMENT_LIMIT)),
         )
         .route("/api/export", get(export::download))
+        .route(
+            "/api/restore",
+            post(restore::create).layer(DefaultBodyLimit::max(STATEMENT_LIMIT)),
+        )
+        .route("/api/maturities", get(maturities::list))
         .route("/api/positions", get(positions::list))
         .route("/api/history", get(history::list))
         .route("/api/history/contributions", get(history::contributions))
@@ -113,7 +137,12 @@ pub async fn router(pool: PgPool, open: bool) -> sqlx::Result<Router> {
         .route("/api/criteria", post(scores::create))
         .route("/api/criteria/{id}", put(scores::update).delete(scores::archive))
         .route("/api/criteria/{id}/answers/{asset_id}", put(scores::answer))
-        .with_state(App { db: pool, open }))
+        .with_state(App {
+            db: pool,
+            open,
+            oauth: Arc::new(oauth),
+            attempts: Arc::default(),
+        }))
 }
 
 /// waits without a password, which matches none, for whoever creates the first account
@@ -146,12 +175,14 @@ impl Api {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, message) = match self {
-            Self::UnknownTrade(_) | Self::UnknownCriterion(_) | Self::UnknownCorporateEvent(_) => {
-                (StatusCode::NOT_FOUND, self.to_string())
-            },
+            Self::UnknownTrade(_)
+            | Self::UnknownCriterion(_)
+            | Self::UnknownCorporateEvent(_)
+            | Self::UnknownProvider => (StatusCode::NOT_FOUND, self.to_string()),
             Self::SignedOut | Self::WrongPassword => (StatusCode::UNAUTHORIZED, self.to_string()),
             Self::SignUpClosed => (StatusCode::FORBIDDEN, self.to_string()),
-            Self::EmailTaken => (StatusCode::CONFLICT, self.to_string()),
+            Self::TooManyAttempts(_) => (StatusCode::TOO_MANY_REQUESTS, self.to_string()),
+            Self::EmailTaken | Self::LastWayIn => (StatusCode::CONFLICT, self.to_string()),
             Self::InvalidTrade(_)
             | Self::InvalidAccount(_)
             | Self::InvalidFixedIncome(_)
@@ -159,6 +190,7 @@ impl IntoResponse for Error {
             | Self::InvalidCriterion(_)
             | Self::InvalidDetails(_)
             | Self::UnreadableStatement(_)
+            | Self::UnreadableBackup(_)
             | Self::UnknownAsset(_)
             | Self::Oversold(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
             Self::Inconsistent { .. } | Self::Database(_) => {
@@ -188,7 +220,7 @@ mod tests {
 
     /// signed in as the first user
     async fn router(pool: PgPool) -> sqlx::Result<Router> {
-        let router = super::router(pool, false).await?;
+        let router = super::router(pool, false, Oauth::default()).await?;
         let cookie = sign_up(&router, "ana@example.com").await.1.unwrap();
 
         Ok(router.layer(map_request(move |mut request: Request<Body>| {
@@ -1117,6 +1149,14 @@ mod tests {
         let router = router(pool.clone()).await.unwrap();
         let itsa4 = asset(&pool, "ITSA4", "ITAUSA").await;
         asset(&pool, "PETR4", "PETROBRAS").await;
+        let axia3 = asset(&pool, "AXIA3", "AXIA ENERGIA").await;
+        // someone else got the ticker later
+        asset(&pool, "ELET3", "ELETRONICA").await;
+        sqlx::query("insert into former_ticker values ('ELET3', '2026-01-05', $1)")
+            .bind(axia3)
+            .execute(&pool)
+            .await
+            .unwrap();
         let mut workbook = rust_xlsxwriter::Workbook::new();
         let sheet = workbook.add_worksheet();
         let header = ["Data do Negócio", "Tipo de Movimentação", "Mercado", "Código de Negociação"];
@@ -1131,6 +1171,7 @@ mod tests {
             ("Compra", "ITSA4", 10),
             ("Venda", "PETR4", 5),
             ("Compra", "PETR1", 5),
+            ("Compra", "ELET3", 5),
         ]) {
             let texts = ["05/01/2026", side, "Mercado à Vista", ticker];
             sheet
@@ -1147,12 +1188,16 @@ mod tests {
             assert_eq!(status, StatusCode::OK, "{report}");
             report
         };
-        let quantity = async || fetch(&router, "/api/positions").await[0]["quantity"].clone();
+        let quantity = async || {
+            let positions = fetch(&router, "/api/positions").await;
+            let mut held = positions.as_array().unwrap().iter();
+            held.find(|held| held["asset"]["ticker"] == "ITSA4").unwrap()["quantity"].clone()
+        };
 
         let typed = json!({ "asset_id": itsa4, "side": "buy", "traded_on": "2026-01-05",
             "quantity": "10", "price": "12", "fees": "0.5" });
         trade(&router, typed).await;
-        let expected = json!({ "added": 2, "known": 1, "derivatives": 0,
+        let expected = json!({ "added": 3, "known": 1, "derivatives": 0,
             "unknown_tickers": ["PETR1"], "uncovered_tickers": ["PETR4"] });
 
         assert_eq!(import(true).await, expected);
@@ -1161,8 +1206,18 @@ mod tests {
         assert_eq!(quantity().await, "30");
 
         let again = import(false).await;
-        assert_eq!((&again["added"], &again["known"]), (&json!(0), &json!(3)));
-        assert_eq!(quantity().await, "30");
+        assert_eq!((&again["added"], &again["known"]), (&json!(0), &json!(4)));
+        let positions = fetch(&router, "/api/positions").await;
+        let held: Vec<_> = positions
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|held| &held["asset"]["ticker"])
+            .collect();
+        assert!(held.contains(&&json!("AXIA3")) && !held.contains(&&json!("ELET3")), "{held:?}");
+        let found = fetch(&router, "/api/assets?query=elet3").await;
+        assert_eq!(found.as_array().unwrap().len(), 2, "{found}");
+        assert_eq!((&found[1]["ticker"], &found[1]["former"]), (&json!("AXIA3"), &json!("ELET3")));
 
         let garbage = Request::post("/api/imports?filename=a.xlsx").body("a".into()).unwrap();
         assert_eq!(send(&router, garbage).await.0, StatusCode::UNPROCESSABLE_ENTITY);
@@ -1185,7 +1240,7 @@ mod tests {
 
     #[sqlx::test(migrations = "../../migrations")]
     async fn only_shows_data_to_who_signed_in(pool: PgPool) {
-        let router = super::router(pool.clone(), false).await.unwrap();
+        let router = super::router(pool.clone(), false, Oauth::default()).await.unwrap();
         let get = async |uri: &str, cookie: Option<&str>| {
             ask(&router, Method::GET, uri, cookie, Value::Null).await.0
         };
@@ -1225,13 +1280,18 @@ mod tests {
         assert_eq!(get("/api/positions", second.as_deref()).await, StatusCode::OK);
         assert_eq!(sign_in("long enough").await.0, StatusCode::UNAUTHORIZED);
 
+        for _ in 0..4 {
+            assert_eq!(sign_in("guess again").await.0, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(sign_in("even longer").await, (StatusCode::TOO_MANY_REQUESTS, None));
+
         ask(&router, Method::DELETE, "/api/session", second.as_deref(), Value::Null).await;
         assert_eq!(get("/api/positions", second.as_deref()).await, StatusCode::UNAUTHORIZED);
     }
 
     #[sqlx::test(migrations = "../../migrations")]
     async fn keeps_each_account_to_itself(pool: PgPool) {
-        let router = super::router(pool.clone(), true).await.unwrap();
+        let router = super::router(pool.clone(), true, Oauth::default()).await.unwrap();
         let itsa4 = asset(&pool, "ITSA4", "ITAUSA").await;
         let ana = sign_up(&router, "ana@example.com").await.1;
         let bia = sign_up(&router, "bia@example.com").await.1;
@@ -1250,5 +1310,271 @@ mod tests {
         let taken = json!({ "name": "Bia", "email": "ana@example.com" });
         let taken = ask(&router, Method::PUT, "/api/account", bia.as_deref(), taken).await.0;
         assert_eq!(taken, StatusCode::CONFLICT);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn pays_back_what_matured(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        sqlx::raw_sql(
+            "insert into asset (class, name) values
+                ('fixed_pre', 'Tesouro Prefixado 2026'), ('fixed_inflation', 'Tesouro Educa+ 2026');
+            insert into treasury_title values (1, 'fixed', '2026-01-01'), (2, 'education', '2030-12-15');
+            insert into quote values (1, '2025-06-02', 900), (1, '2025-12-30', 999), (1, '2026-01-01', 1000),
+                (2, '2025-12-30', 3700), (2, '2026-01-15', 3650);
+            insert into payout (asset_id, kind, record_date, pay_date, per_unit)
+                values (2, 'installment', '2026-01-14', '2026-01-15', 75);
+            insert into index_point values ('cdi', '2025-12-30', 0.05), ('cdi', '2026-01-15', 0.05);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let buy = |asset_id: i64, on: &str| json!({ "asset_id": asset_id, "side": "buy", "traded_on": on, "quantity": "2", "price": "900" });
+        assert_eq!(trade(&router, buy(1, "2025-06-02")).await.0, StatusCode::CREATED);
+        assert_eq!(trade(&router, buy(2, "2025-12-30")).await.0, StatusCode::CREATED);
+        assert_eq!(trade(&router, buy(1, "2026-01-01")).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let matured = fetch(&router, "/api/maturities").await;
+        assert_eq!(matured.as_array().unwrap().len(), 1, "{matured}");
+        assert_eq!(
+            (&matured[0]["on"], &matured[0]["quantity"], &matured[0]["amount"]),
+            (&json!("2026-01-01"), &json!("2"), &json!("2000"))
+        );
+        let positions = fetch(&router, "/api/positions").await;
+        assert_eq!(positions.as_array().unwrap().len(), 1, "{positions}");
+        assert_eq!(positions[0]["asset"]["id"], 2);
+
+        // a sixtieth of the 900 comes back untaxed, and it stayed for less than 180 days
+        let income = fetch(&router, "/api/income").await;
+        assert_eq!((&income[0]["gross"], &income[0]["tax"]), (&json!("150"), &json!("27")));
+
+        // the money that came back is not a loss
+        let history = fetch(&router, "/api/history").await;
+        let day = |on: &str| {
+            history.as_array().unwrap().iter().find(|day| day["on"] == on).unwrap().clone()
+        };
+        assert_eq!(day("2026-01-01")["flow"], -2000.0);
+        assert_eq!(day("2026-01-01")["value"], 7400.0);
+        let growth = |on| day(on)["growth"].as_f64().unwrap();
+        assert!(growth("2026-01-01") > growth("2025-12-30"));
+        assert!((growth("2026-01-15") / growth("2026-01-01") - 7423.0 / 7400.0).abs() < 1e-9);
+
+        // written after the maturity, a redemption takes its place
+        let sale = json!({ "asset_id": 1, "side": "sell", "traded_on": "2026-01-02",
+            "quantity": "2", "price": "1000" });
+        assert_eq!(trade(&router, sale).await.0, StatusCode::CREATED);
+        assert_eq!(fetch(&router, "/api/maturities").await, json!([]));
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn restores_exactly_what_it_exported(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let itsa4 = asset(&pool, "ITSA4", "ITAUSA").await;
+        sqlx::query(
+            "insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
+            values ($1, 'bonus', '2026-02-02', 21, 20)",
+        )
+        .bind(itsa4)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let bought = json!({ "asset_id": itsa4, "side": "buy", "traded_on": "2026-01-05",
+            "quantity": "10", "price": "12.5", "fees": "0.3" });
+        trade(&router, bought.clone()).await;
+        // two of the same name are still two
+        send_json(&router, Method::POST, "/api/fixed-income", new_cdb()).await;
+        send_json(&router, Method::POST, "/api/fixed-income", new_cdb()).await;
+        let half =
+            json!([{ "class": "stock", "percent": "60" }, { "class": "fii", "percent": "40" }]);
+        send_json(&router, Method::PUT, "/api/targets", half).await;
+        let criteria = json!([{ "class": "stock", "label": "ROE acima de 10%", "weight": 3 },
+            { "class": "fixed_post", "label": "Tem FGC", "weight": 1 }]);
+        send_json(&router, Method::POST, "/api/criteria", criteria).await;
+        let cdb = fetch(&router, "/api/fixed-income").await[0]["asset"]["id"].clone();
+        for uri in [
+            format!("/api/criteria/1/answers/{itsa4}"),
+            format!("/api/criteria/2/answers/{cdb}"),
+        ] {
+            let (status, body) =
+                send_json(&router, Method::PUT, &uri, json!({ "met": true })).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        }
+        let details = json!({ "unit_cost": "9", "auctioned": "4.5" });
+        send_json(&router, Method::PUT, "/api/corporate-events/1", details).await;
+
+        /// the ids are new each time
+        fn without_ids(mut export: Value) -> Value {
+            fn strip(value: &mut Value) {
+                match value {
+                    Value::Object(fields) => {
+                        for (key, value) in fields {
+                            if (key == "id" || key == "registered") && !value.is_null() {
+                                *value = json!(0);
+                            }
+                            strip(value);
+                        }
+                    },
+                    Value::Array(values) => values.iter_mut().for_each(strip),
+                    _ => {},
+                }
+            }
+            strip(&mut export);
+            export
+        }
+        let backup = fetch(&router, "/api/export").await;
+        let restore = async |uri: &str, backup: &Value| {
+            send_json(&router, Method::POST, uri, backup.clone()).await
+        };
+
+        trade(&router, bought).await;
+        let changed = fetch(&router, "/api/export").await;
+        let (status, report) = restore("/api/restore?preview=true", &backup).await;
+        assert_eq!(status, StatusCode::OK, "{report}");
+        let expected =
+            json!({ "trades": 3, "criteria": 2, "unknown_assets": [], "unknown_events": [] });
+        assert_eq!(report, expected);
+        assert_eq!(fetch(&router, "/api/export").await, changed);
+
+        assert_eq!(restore("/api/restore", &backup).await.1, expected);
+        let restored = fetch(&router, "/api/export").await;
+        assert_eq!(without_ids(restored), without_ids(backup.clone()));
+
+        let mut foreign = backup.clone();
+        foreign["trades"][0]["ticker"] = json!("GONE3");
+        let before = fetch(&router, "/api/export").await;
+        let (_, report) = restore("/api/restore", &foreign).await;
+        assert_eq!(report["unknown_assets"], json!(["GONE3"]));
+        assert_eq!(fetch(&router, "/api/export").await, before);
+        assert_eq!(restore("/api/restore", &json!([])).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn signs_in_through_a_provider(pool: PgPool) {
+        use axum::{Form, extract::State, http::header::LOCATION};
+        use std::{collections::HashMap, sync::Mutex};
+
+        // a github whose user has the id in `subject`, and that checks what it is told
+        let subject = Arc::new(Mutex::new(1));
+        let provider = Router::new()
+            .route(
+                "/token",
+                post(async |Form(form): Form<HashMap<String, String>>| {
+                    let is_right = form["code"] == "a code"
+                        && form["client_secret"] == "secret"
+                        && form["code_verifier"].len() == 64
+                        && form["redirect_uri"] == "http://here/api/oauth/github/callback";
+                    Json(if is_right {
+                        json!({ "access_token": "t" })
+                    } else {
+                        json!({ "error": "no" })
+                    })
+                }),
+            )
+            .route(
+                "/user",
+                get(async |State(subject): State<Arc<Mutex<i64>>>| {
+                    Json(json!({ "id": *subject.lock().unwrap(), "login": "ana", "name": null }))
+                }),
+            )
+            .route(
+                "/user/emails",
+                get(async |State(subject): State<Arc<Mutex<i64>>>| {
+                    let email = format!("Ana{}@example.com", subject.lock().unwrap());
+                    Json(json!([{ "email": "old@example.com", "primary": false, "verified": true },
+                        { "email": email, "primary": true, "verified": true }]))
+                }),
+            )
+            .with_state(subject.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let site = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async { axum::serve(listener, provider).await });
+
+        let router = async |open: bool| {
+            let mut client =
+                Registration::new(Provider::Github, "id".to_owned(), "secret".to_owned());
+            client.endpoints.token = format!("{site}/token");
+            client.endpoints.user = format!("{site}/user");
+            let oauth = Oauth { clients: vec![client], public_url: "http://here/".to_owned() };
+            super::router(pool.clone(), open, oauth).await.unwrap()
+        };
+        let follow = async |router: &Router, uri: &str, cookies: &str| {
+            let request = Request::get(uri).header(COOKIE, cookies).body(Body::empty()).unwrap();
+            let response = router.clone().oneshot(request).await.unwrap();
+            let cookies: Vec<_> = response
+                .headers()
+                .get_all(SET_COOKIE)
+                .iter()
+                .map(|cookie| cookie.to_str().unwrap().split(';').next().unwrap().to_owned())
+                .filter(|cookie| !cookie.ends_with('='))
+                .collect();
+            let to = response.headers().get(LOCATION).map(|to| to.to_str().unwrap().to_owned());
+            (to.unwrap_or_default(), cookies.join("; "))
+        };
+        // to the provider and back, with the cookies of a browser
+        let come_in = async |router: &Router, session: &str| {
+            let (to, remembered) = follow(router, "/api/oauth/github", session).await;
+            assert!(
+                to.starts_with("https://github.com/login/oauth/authorize?client_id=id&"),
+                "{to}"
+            );
+            let state = to.split("&state=").nth(1).unwrap().split('&').next().unwrap();
+            let uri = format!("/api/oauth/github/callback?code=a+code&state={state}");
+            follow(router, &uri, &format!("{session}; {remembered}")).await
+        };
+        let closed = router(false).await;
+
+        let forged = follow(&closed, "/api/oauth/github/callback?code=a+code&state=x", "").await;
+        assert_eq!(forged.0, "/login?refused=failed");
+        assert_eq!(follow(&closed, "/api/oauth/google", "").await.0, "");
+
+        // the first person takes the account that waits, and comes back to it
+        let (to, first) = come_in(&closed, "").await;
+        assert_eq!(to, "/");
+        assert_eq!(come_in(&closed, "").await.0, "/");
+        let session = async |cookies: &str| {
+            let request = Request::get("/api/session").header(COOKIE, cookies);
+            send(&closed, request.body(Body::empty()).unwrap()).await.1
+        };
+        assert_eq!(
+            session(&first).await["account"],
+            json!({ "name": "ana", "email": "ana1@example.com", "has_password": false, "linked": ["github"] })
+        );
+        let guess = json!({ "email": "ana1@example.com", "password": "none" });
+        assert_eq!(
+            ask(&closed, Method::POST, "/api/session", None, guess).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let unlink = async |cookies: &str| {
+            ask(&closed, Method::DELETE, "/api/oauth/github", Some(cookies), Value::Null)
+                .await
+                .0
+        };
+        assert_eq!(unlink(&first).await, StatusCode::CONFLICT);
+
+        *subject.lock().unwrap() = 2;
+        assert_eq!(come_in(&closed, "").await.0, "/login?refused=closed");
+        assert_eq!(come_in(&closed, &first).await.0, "/preferences?refused=linked");
+
+        // an e-mail that has an account does not open it, but its owner can link them
+        let open = router(true).await;
+        let (_, bia) = sign_up(&open, "ana2@example.com").await;
+        let bia = bia.unwrap();
+        assert_eq!(come_in(&open, "").await.0, "/login?refused=taken");
+        assert_eq!(come_in(&open, &bia).await.0, "/preferences");
+        assert_eq!(come_in(&open, "").await.0, "/");
+        assert_eq!(unlink(&bia).await, StatusCode::NO_CONTENT);
+
+        *subject.lock().unwrap() = 3;
+        assert_eq!(come_in(&open, "").await.0, "/");
+        let users: i64 =
+            sqlx::query_scalar("select count(*) from users").fetch_one(&pool).await.unwrap();
+        assert_eq!(users, 3);
+
+        // a first password is not asked for the one there was not
+        let password = json!({ "new": "long enough" });
+        let created = ask(&closed, Method::PUT, "/api/account/password", Some(&first), password)
+            .await
+            .0;
+        assert_eq!(created, StatusCode::NO_CONTENT);
+        assert_eq!(unlink(&first).await, StatusCode::NO_CONTENT);
     }
 }
