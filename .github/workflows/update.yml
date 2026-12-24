@@ -1,0 +1,40 @@
+name: update
+
+on:
+  schedule:
+    # 22:17 in São Paulo, after B3 publishes the day and the day of the coins ends
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: update
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: build-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      # the reports of CVM, which rarely change
+      - uses: actions/cache@v6
+        with:
+          path: data/cvm
+          key: cvm-${{ github.run_id }}
+          restore-keys: cvm-
+      - run: cargo build --release --locked -p carcara-server
+      # anyone can read this log, which must not tell what the users hold
+      - shell: bash
+        run: |
+          target/release/carcara-server update 2>&1 | sed -nE '
+            /^(quotes|new tickers|cdi and ipca|b3 indices|ipca numbers|tesouro|crypto|error): /p
+            s/^(issuers|funds): .*/\1: failed/p'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
