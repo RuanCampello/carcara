@@ -5,6 +5,7 @@ import { fetchHoldings } from "@/features/positions/api";
 import { exampleHoldings } from "@/features/positions/example";
 import { buildPortfolio } from "@/features/positions/portfolio";
 import { PositionsTable } from "@/features/positions/positions-table";
+import { useLiveHoldings } from "@/features/positions/use-live-holdings";
 import { fetchScores } from "@/features/scores/api";
 import { fetchTargets } from "@/features/targets/api";
 import { IdealAllocation } from "@/features/targets/ideal-allocation";
@@ -15,15 +16,14 @@ export async function loader({ request }: LoaderFunctionArgs) {
     fetchTargets(request.signal),
     fetchScores(request.signal),
   ]);
-  const showExample = import.meta.env.DEV && holdings.length === 0;
-  return {
-    portfolio: buildPortfolio(showExample ? exampleHoldings() : holdings, targets, scores),
-    targets,
-  };
+  return { holdings, targets, scores };
 }
 
 export function Component() {
-  const { portfolio, targets } = useLoaderData<typeof loader>();
+  const { holdings: loaded, targets, scores } = useLoaderData<typeof loader>();
+  const holdings = useLiveHoldings(loaded);
+  const showExample = import.meta.env.DEV && holdings.length === 0;
+  const portfolio = buildPortfolio(showExample ? exampleHoldings() : holdings, targets, scores);
 
   return (
     <>

@@ -18,6 +18,7 @@ export const products: Record<Product, { label: string; feminine: boolean }> = {
 
 export const typeMenu: { label: string; types: AssetType[] }[] = [
   { label: "Bolsa", types: ["stock", "fii", "etf", "bdr", "fund"] },
+  { label: "Outros", types: ["crypto"] },
   { label: "Renda fixa", types: ["treasury", ...(Object.keys(products) as Product[])] },
 ];
 

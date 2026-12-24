@@ -66,8 +66,9 @@ export function AssetSearch({
   const query = typed.trim();
   const product = isProduct(type) ? type : null;
   const assetClass = isProduct(type) ? null : type;
-  // there are few enough titles of the Tesouro to show them all
-  const searches = assetClass === "treasury" || (query !== "" && !product);
+  // there are few enough of these to show them all
+  const listed = assetClass === "treasury" || assetClass === "crypto";
+  const searches = listed || (query !== "" && !product);
   const upToDate = results?.query === query && results.type === assetClass;
 
   useEffect(() => input.current?.focus(), []);
@@ -182,7 +183,7 @@ export function AssetSearch({
           // keeps the focus in the input
           onMouseDown={(event) => event.preventDefault()}
           data-menu={menu || undefined}
-          className="max-h-80 overflow-y-auto rounded-6 border border-strong bg-app p-2 data-menu:grid data-menu:grid-cols-2 data-menu:gap-1"
+          className="max-h-80 overflow-y-auto rounded-6 border border-strong bg-app p-2 data-menu:grid data-menu:grid-flow-col data-menu:grid-cols-2 data-menu:grid-rows-[auto_1fr] data-menu:gap-1 data-menu:*:last:row-span-2"
         >
           {groups.map(({ label, action, options: inGroup }, index) => (
             <div key={label ?? index} role="group" aria-label={label}>

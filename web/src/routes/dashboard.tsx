@@ -15,6 +15,7 @@ import { toPayment } from "@/features/income/income";
 import { IncomeByMonth } from "@/features/income/income-by-month";
 import { fetchHoldings } from "@/features/positions/api";
 import { buildPortfolio } from "@/features/positions/portfolio";
+import { useLiveHoldings } from "@/features/positions/use-live-holdings";
 import { fetchScores } from "@/features/scores/api";
 import { fetchTargets } from "@/features/targets/api";
 import { localToday } from "@/features/transactions/fields";
@@ -30,14 +31,18 @@ export async function loader({ request: { signal } }: LoaderFunctionArgs) {
   ]);
   return {
     history,
-    portfolio: buildPortfolio(holdings, targets, scores),
-    gain: holdings.reduce((sum, { gain }) => sum + Number(gain), 0),
+    holdings,
+    targets,
+    scores,
     payments: income.map(toPayment),
   };
 }
 
 export function Component() {
-  const { history, portfolio, gain, payments } = useLoaderData<typeof loader>();
+  const { history, holdings: loaded, targets, scores, payments } = useLoaderData<typeof loader>();
+  const holdings = useLiveHoldings(loaded);
+  const portfolio = buildPortfolio(holdings, targets, scores);
+  const gain = holdings.reduce((sum, { gain }) => sum + Number(gain), 0);
   const year = Number(localToday().slice(0, 4));
   const [incomeYear, setIncomeYear] = useState(year);
 
