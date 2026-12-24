@@ -113,8 +113,7 @@ pub async fn sign_up(
     }
     let hash = hashed(password).await;
 
-    let mut connection = app.db.acquire().await?;
-    let user_id = open(&mut connection, app.open, &name, &email, &hash).await?;
+    let user_id = open(&mut *app.db.acquire().await?, app.open, &name, &email, &hash).await?;
 
     Ok((StatusCode::CREATED, start_session(&app.db, user_id, &headers).await?))
 }

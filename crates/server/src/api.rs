@@ -214,13 +214,16 @@ mod tests {
         middleware::map_request,
     };
     use serde_json::Value;
+    use sqlx::postgres::PgPoolOptions;
     use tower::ServiceExt;
 
     use super::*;
 
-    /// signed in as the first user
+    /// signed in as the first user, with the single connection that each server has on vercel
     async fn router(pool: PgPool) -> sqlx::Result<Router> {
-        let router = super::router(pool, false, Oauth::default()).await?;
+        let options = pool.connect_options().as_ref().clone();
+        let single = PgPoolOptions::new().max_connections(1).connect_with(options).await?;
+        let router = super::router(single, false, Oauth::default()).await?;
         let cookie = sign_up(&router, "ana@example.com").await.1.unwrap();
 
         Ok(router.layer(map_request(move |mut request: Request<Body>| {
