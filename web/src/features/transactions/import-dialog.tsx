@@ -94,13 +94,16 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
 }
 
 function Preview({ report }: { report: ImportReport }) {
-  const { added, known, derivatives, unknown_tickers, uncovered_tickers } = report;
+  const { added, known, derivatives, earlier_sales, unknown_tickers, uncovered_tickers } = report;
 
   return (
     <dl className="tabular-nums motion-safe:animate-unfold">
       <Row label="Lançamentos novos">{added}</Row>
       {known > 0 && <Row label="Já registrados">{known}</Row>}
       {derivatives > 0 && <Row label="Opções e termo, ignorados">{derivatives}</Row>}
+      {earlier_sales > 0 && (
+        <Row label="Vendas de compras antigas, ignoradas">{earlier_sales}</Row>
+      )}
       {uncovered_tickers.length > 0 && (
         <Row label="Faltam compras anteriores">{uncovered_tickers.join(", ")}</Row>
       )}

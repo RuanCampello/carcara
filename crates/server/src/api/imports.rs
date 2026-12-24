@@ -5,7 +5,7 @@ use super::{
 use crate::updates;
 use axum::{Json, body::Bytes, extract::Query};
 use carcara_core::position::Position;
-use carcara_importers::negotiation::{self, Statement};
+use carcara_importers::negotiation::{self, Side, Statement};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
@@ -26,6 +26,8 @@ pub struct Report {
     /// already stored, by an earlier import or by hand
     known: usize,
     derivatives: usize,
+    /// of what was bought before the file starts, with nothing left to sell
+    earlier_sales: usize,
     /// not among the assets with prices, such as subscription rights
     unknown_tickers: BTreeSet<String>,
     /// sold more than was bought, so that something from before the file is missing
@@ -66,9 +68,11 @@ async fn store(
     connection: &mut PgConnection,
     user_id: i64,
     import_id: i64,
-    Statement { negotiations, derivatives }: Statement,
+    Statement { mut negotiations, derivatives }: Statement,
 ) -> Result<Report> {
     let mut report = Report { derivatives, ..Report::default() };
+    // oldest first and purchases before sales, so that each sale finds what was held
+    negotiations.sort_by_key(|negotiation| (negotiation.on, negotiation.side == Side::Sell));
     let tickers: Vec<_> =
         negotiations.iter().map(|negotiation| negotiation.ticker.as_str()).collect();
     // a ticker may have been of one asset up to some day, and of another since
@@ -104,6 +108,12 @@ async fn store(
             report.known += 1;
             continue;
         }
+        if negotiation.side == Side::Sell
+            && holds_nothing(connection, user_id, asset_id, negotiation.on).await?
+        {
+            report.earlier_sales += 1;
+            continue;
+        }
         let id = trade.insert(connection, user_id).await?;
         sqlx::query("update trade set import_id = $1, fingerprint = $2 where id = $3")
             .bind(import_id)
@@ -128,6 +138,18 @@ async fn store(
     }
 
     Ok(report)
+}
+
+async fn holds_nothing(
+    connection: &mut PgConnection,
+    user_id: i64,
+    asset_id: i64,
+    on: NaiveDate,
+) -> sqlx::Result<bool> {
+    let events = trades::events(connection, user_id, Some(asset_id)).await?;
+    let until = events.into_values().flatten().filter(|event| event.on <= on).collect();
+
+    Ok(Position::from_events(until).is_ok_and(|position| position.quantity().is_zero()))
 }
 
 /// an equal trade typed by hand is taken to be this one, and marked so that it only counts once

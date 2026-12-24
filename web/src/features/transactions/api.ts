@@ -62,6 +62,8 @@ export type ImportReport = {
   added: number;
   known: number;
   derivatives: number;
+  /** of what was bought before the statement starts, which are left out */
+  earlier_sales: number;
   unknown_tickers: string[];
   /** sold more than was bought, so nothing of them is saved */
   uncovered_tickers: string[];

@@ -1174,15 +1174,18 @@ mod tests {
             .unwrap()
             .write_row(0, 4, ["Quantidade", "Preço"])
             .unwrap();
-        for (row, (side, ticker, quantity)) in (1..).zip([
-            ("Compra", "ITSA4", 10),
-            ("Compra", "ITSA4", 10),
-            ("Compra", "ITSA4", 10),
-            ("Venda", "PETR4", 5),
-            ("Compra", "PETR1", 5),
-            ("Compra", "ELET3", 5),
+        // newest first, as b3 does
+        for (row, (on, side, ticker, quantity)) in (1..).zip([
+            ("06/01/2026", "Venda", "PETR4", 5),
+            ("05/01/2026", "Compra", "ITSA4", 10),
+            ("05/01/2026", "Compra", "ITSA4", 10),
+            ("05/01/2026", "Compra", "ITSA4", 10),
+            ("05/01/2026", "Compra", "PETR4", 3),
+            ("05/01/2026", "Compra", "PETR1", 5),
+            ("05/01/2026", "Compra", "ELET3", 5),
+            ("02/01/2026", "Venda", "ITSA4", 6),
         ]) {
-            let texts = ["05/01/2026", side, "Mercado à Vista", ticker];
+            let texts = [on, side, "Mercado à Vista", ticker];
             sheet
                 .write_row(row, 0, texts)
                 .unwrap()
@@ -1206,7 +1209,7 @@ mod tests {
         let typed = json!({ "asset_id": itsa4, "side": "buy", "traded_on": "2026-01-05",
             "quantity": "10", "price": "12", "fees": "0.5" });
         trade(&router, typed).await;
-        let expected = json!({ "added": 3, "known": 1, "derivatives": 0,
+        let expected = json!({ "added": 3, "known": 1, "derivatives": 0, "earlier_sales": 1,
             "unknown_tickers": ["PETR1"], "uncovered_tickers": ["PETR4"] });
 
         assert_eq!(import(true).await, expected);
