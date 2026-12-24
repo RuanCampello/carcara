@@ -44,12 +44,19 @@ pub enum Change {
     Sell {
         quantity: Decimal,
     },
+    /// one of the `left` equal parts still to be paid back, which takes its part of the cost along
+    Installment {
+        left: NonZeroU32,
+    },
+    /// everything held is paid back
+    Mature,
 }
 
 impl Position {
     /// works out the position left by the events of a single asset, given in
     /// any order
-    /// trades have no time of day, so within a date splits come first, then buys, then sells
+    /// trades have no time of day, so within a date splits come first, then buys, then sells,
+    /// and whatever is left matures
     pub fn from_events(mut events: Vec<Event>) -> Result<Self, Oversold> {
         events.sort_by_key(|event| (event.on, event.change.precedence()));
 
@@ -94,6 +101,8 @@ impl Position {
                 }
                 self.keep(held - sold, held);
             },
+            Change::Installment { left } => self.cost -= self.cost / Decimal::from(left.get()),
+            Change::Mature => *self = Self::default(),
         }
         Ok(())
     }
@@ -108,9 +117,10 @@ impl Position {
 impl Change {
     pub(crate) const fn precedence(&self) -> u8 {
         match self {
-            Self::Split { .. } => 0,
+            Self::Split { .. } | Self::Installment { .. } => 0,
             Self::Buy { .. } => 1,
             Self::Sell { .. } => 2,
+            Self::Mature => 3,
         }
     }
 }
@@ -168,6 +178,21 @@ mod tests {
             "7020",
             "17.55",
         );
+    }
+
+    #[test]
+    fn what_matures_is_paid_back() {
+        let parts = [2, 1].map(|left| NonZeroU32::new(left).unwrap());
+        let mut events = vec![
+            event("2026-03-15", Change::Installment { left: parts[1] }),
+            event("2026-03-15", Change::Mature),
+            event("2026-02-15", Change::Installment { left: parts[0] }),
+            buy("2026-01-05", "2", "50", "0"),
+        ];
+        assert_eq!(Position::from_events(events.clone()), Ok(Position::default()));
+
+        events.drain(..2);
+        assert_position(&events, "2", "50", "25");
     }
 
     #[test]

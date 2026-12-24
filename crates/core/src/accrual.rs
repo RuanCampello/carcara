@@ -72,6 +72,8 @@ pub(crate) fn apply(lots: &mut VecDeque<Lot>, Event { on, change }: Event) {
                 lots.pop_front();
             }
         },
+        Change::Mature => lots.clear(),
+        Change::Installment { .. } => {},
         Change::Split { .. } => unreachable!("fixed income is never split"),
     }
 }
