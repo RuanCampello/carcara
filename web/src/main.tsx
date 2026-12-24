@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { createBrowserRouter } from "react-router";
+import { createBrowserRouter, type LoaderFunction } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import {
   AppLayout,
@@ -17,29 +17,37 @@ import * as preferences from "./routes/preferences";
 import * as positions from "./routes/positions";
 import * as scores from "./routes/scores";
 import * as transactions from "./routes/transactions";
+import { keepLoad, refreshKept } from "./lib/kept-loads";
 import "./styles/index.css";
+
+/** a screen that opens at once from its second visit on */
+function keptScreen(path: string, screen: { loader: LoaderFunction }) {
+  return { path, ...screen, loader: keepLoad(path, screen.loader) };
+}
 
 const router = createBrowserRouter([
   { path: "/login", HydrateFallback: () => null, ErrorBoundary: Unreachable, ...login },
   {
     id: "app",
-    loader: accountLoader,
+    loader: keepLoad("app", accountLoader),
     ErrorBoundary: Unreachable,
     element: <AppLayout actions={<NewTransaction />} />,
     HydrateFallback: () => null,
     children: [
-      { path: "/", ...dashboard },
-      { path: "/positions", ...positions },
-      { path: "/contributions", ...contributions },
-      { path: "/income", ...income },
-      { path: "/analysis", ...analysis },
-      { path: "/scores", ...scores },
-      { path: "/transactions", ...transactions },
+      keptScreen("/", dashboard),
+      keptScreen("/positions", positions),
+      keptScreen("/contributions", contributions),
+      keptScreen("/income", income),
+      keptScreen("/analysis", analysis),
+      keptScreen("/scores", scores),
+      keptScreen("/transactions", transactions),
       { path: "/preferences", ...preferences },
       { path: "*", element: <p className="text-secondary">Esta tela ainda não existe.</p> },
     ],
   },
 ]);
+
+refreshKept(router);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
