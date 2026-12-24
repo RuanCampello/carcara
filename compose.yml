@@ -1,6 +1,28 @@
 services:
+  carcara:
+    build: .
+    init: true
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://carcara:carcara@db:5432/carcara
+      OPEN_SIGN_UP: ${OPEN_SIGN_UP:-false}
+      # only needed to sign in with github or google
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+    volumes:
+      - data:/app/data
+
   db:
     image: postgres:18-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: carcara
       POSTGRES_PASSWORD: carcara
@@ -16,4 +38,5 @@ services:
       retries: 15
 
 volumes:
+  data:
   db:
