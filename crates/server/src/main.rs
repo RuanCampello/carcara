@@ -99,11 +99,21 @@ fn oauth() -> Result<Oauth, Error> {
     Ok(Oauth { clients, public_url: public_url.unwrap_or_default() })
 }
 
+/// vercel runs many short-lived servers at once, which share the connections of one database
+fn on_vercel() -> bool {
+    env::var_os("VERCEL").is_some()
+}
+
 async fn connect() -> Result<PgPool, Error> {
     let url = env::var("DATABASE_URL").map_err(|_| Error::MissingDatabaseUrl)?;
+    let connections = if on_vercel() {
+        1
+    } else {
+        MAX_CONNECTIONS
+    };
 
     PgPoolOptions::new()
-        .max_connections(MAX_CONNECTIONS)
+        .max_connections(connections)
         .connect(&url)
         .await
         .map_err(Error::Connection)
@@ -131,6 +141,10 @@ async fn serve(pool: PgPool) -> Result<(), Error> {
     }
     let listener = TcpListener::bind((host, port)).await?;
     println!("listening on http://{}", listener.local_addr()?);
+
+    if on_vercel() {
+        return Ok(axum::serve(listener, router).await?);
+    }
 
     tokio::select! {
         served = axum::serve(listener, router) => Ok(served?),
