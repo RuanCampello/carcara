@@ -69,7 +69,7 @@ export function Component() {
         portfolioValue={portfolio.value}
         onEdit={(id, edit) => setEdits((edits) => ({ ...edits, [id]: { ...edits[id], ...edit } }))}
       />
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <ClassesAfter portfolio={portfolio} lines={lines} />
         <ContributionsByMonth trades={trades} />
       </div>

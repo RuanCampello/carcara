@@ -54,7 +54,7 @@ export function Component() {
 
   return (
     <>
-      <div className="flex items-end justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-x-9 gap-y-3">
         <div className="flex items-center gap-4">
           <Title>Proventos</Title>
           <YearPicker
@@ -64,7 +64,7 @@ export function Component() {
             onChange={(year) => setShown(year * 12 + (year === thisYear ? thisMonth - 1 : month))}
           />
         </div>
-        <dl className="flex gap-9 tabular-nums">
+        <dl className="flex flex-wrap gap-x-9 gap-y-3 tabular-nums">
           <Figure label="Recebido">
             <Money>{formatReais(received)}</Money>
           </Figure>
@@ -93,7 +93,7 @@ export function Component() {
             onChoose={(month) => setShown(year * 12 + month)}
             onPoint={setPointed}
           />
-          <div key={year} className="grid grid-cols-2 gap-4">
+          <div key={year} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <section className="relative rounded-10 border border-default bg-card">
               {/* stays in place, so that the line is not drawn again after every hover */}
               <div

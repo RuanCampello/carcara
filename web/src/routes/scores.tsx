@@ -63,7 +63,7 @@ export function Component() {
 
   return (
     <>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-y-2">
         <Title>Notas</Title>
         <Choices<string>
           legend="Classe"
@@ -77,7 +77,7 @@ export function Component() {
           Não foi possível salvar a resposta. Tente de novo.
         </p>
       )}
-      <div className="flex items-start gap-4">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <CriteriaList
           key={`criteria ${subclass.class}`}
           assetClass={subclass.class}

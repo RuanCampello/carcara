@@ -118,9 +118,9 @@ export function Purchases({
 
   return (
     <section className="rounded-10 border border-default bg-card p-5">
-      <header className="flex items-center justify-between">
+      <header className="flex flex-wrap items-center justify-between gap-y-3">
         <h2 className="text-number">Onde aportar</h2>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Choices<string>
             legend="Valores comuns"
             options={shortcuts}
@@ -149,45 +149,46 @@ export function Purchases({
       </header>
 
       {groups.map((group) => (
-        <table
-          key={group.label}
-          className="mt-4 w-full table-fixed border-separate border-spacing-0 text-left tabular-nums"
-        >
-          <colgroup>
-            <col />
-            <col className="w-45" />
-            <col className="w-48" />
-            <col className="w-30" />
-            <col className="w-[31%]" />
-          </colgroup>
-          <thead className="text-caption text-secondary">
-            <tr className="h-8 *:border-b *:border-default *:font-normal">
-              <th className="text-body font-bold! text-primary">{group.label}</th>
-              {group.label === "Bolsa" ? (
-                <>
-                  <th>Quantidade</th>
-                  <th className="pl-3">Preço</th>
-                </>
-              ) : (
-                <th colSpan={2}>Valor aplicado</th>
-              )}
-              <th className="text-right">Total</th>
-              <th className="pl-3">Peso na carteira</th>
-            </tr>
-          </thead>
-          <tbody>
-            {group.lines.map((line, index) => (
-              <PurchaseRow
-                key={line.suggested.position.id}
-                line={line}
-                order={index}
-                whole={whole}
-                scale={scale}
-                onEdit={onEdit}
-              />
-            ))}
-          </tbody>
-        </table>
+        <div key={group.label} className="mt-4 overflow-x-auto scheme-dark">
+          <table
+            className="w-full min-w-230 table-fixed border-separate border-spacing-0 text-left tabular-nums"
+          >
+            <colgroup>
+              <col />
+              <col className="w-45" />
+              <col className="w-48" />
+              <col className="w-30" />
+              <col className="w-[31%]" />
+            </colgroup>
+            <thead className="text-caption text-secondary">
+              <tr className="h-8 *:border-b *:border-default *:font-normal">
+                <th className="text-body font-bold! text-primary">{group.label}</th>
+                {group.label === "Bolsa" ? (
+                  <>
+                    <th>Quantidade</th>
+                    <th className="pl-3">Preço</th>
+                  </>
+                ) : (
+                  <th colSpan={2}>Valor aplicado</th>
+                )}
+                <th className="text-right">Total</th>
+                <th className="pl-3">Peso na carteira</th>
+              </tr>
+            </thead>
+            <tbody>
+              {group.lines.map((line, index) => (
+                <PurchaseRow
+                  key={line.suggested.position.id}
+                  line={line}
+                  order={index}
+                  whole={whole}
+                  scale={scale}
+                  onEdit={onEdit}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
       ))}
 
       {lines.length === 0 && (
@@ -214,7 +215,7 @@ export function Purchases({
       )}
 
       {lines.length > 0 && (
-        <footer className="mt-4 flex items-end justify-between border-t border-strong pt-4">
+        <footer className="mt-4 flex flex-wrap items-end justify-between gap-y-4 border-t border-strong pt-4">
           <ul className="flex gap-4 text-caption text-secondary">
             <LegendItem colour="w-3 rounded-3 bg-accent-45">hoje</LegendItem>
             <LegendItem colour="w-3 rounded-3 bg-inverse">com o aporte</LegendItem>

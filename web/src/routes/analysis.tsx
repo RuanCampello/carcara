@@ -38,7 +38,7 @@ export function Component() {
       <header className="flex flex-wrap items-end justify-between gap-x-9 gap-y-3">
         <Title>Análises</Title>
         {risk && (
-          <dl className="flex gap-9 tabular-nums">
+          <dl className="flex flex-wrap gap-x-9 gap-y-3 tabular-nums">
             <Figure label="Volatilidade">{formatShare(risk.volatility)}</Figure>
             {risk.sharpe !== null && <Figure label="Sharpe">{formatFactor(risk.sharpe)}</Figure>}
             <Figure label="Pior queda">{formatShare(risk.worstFall)}</Figure>
@@ -46,11 +46,11 @@ export function Component() {
           </dl>
         )}
       </header>
-      <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-4">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
         <Performance history={history} choices={benchmarksOf(history)} />
         <YearlyReturns history={history} />
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Scoreboard history={history} curves={curves} />
         <RiskTable history={history} curves={curves.filter(({ name }) => name !== "CDI")} />
         <Falls history={history} />

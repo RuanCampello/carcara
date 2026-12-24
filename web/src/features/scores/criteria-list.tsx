@@ -18,7 +18,7 @@ export function CriteriaList({
   const [editing, setEditing] = useState<Criterion | "new" | null>(null);
 
   return (
-    <section className="flex w-86 shrink-0 flex-col rounded-10 border border-default bg-card p-5">
+    <section className="flex shrink-0 lg:w-86 flex-col rounded-10 border border-default bg-card p-5">
       <header className="flex items-center justify-between pb-4">
         <h2 className="text-section">Seus critérios</h2>
         <button

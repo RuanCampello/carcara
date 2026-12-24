@@ -15,7 +15,7 @@ export function Choices<Value extends string>({
   onChange: (value: Value) => void;
 }) {
   return (
-    <fieldset className="flex gap-1">
+    <fieldset className="flex min-w-0 flex-wrap gap-1">
       <legend className={showLegend ? "mb-1 text-caption text-secondary" : "sr-only"}>{legend}</legend>
       {(Object.keys(options) as Value[]).map((option) => (
         <label

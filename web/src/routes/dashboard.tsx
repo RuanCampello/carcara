@@ -64,7 +64,7 @@ export function Component() {
             <Money>{formatReais(portfolio.value)}</Money>
           </span>
         </h1>
-        <dl className="flex gap-9 tabular-nums">
+        <dl className="flex flex-wrap gap-x-9 gap-y-3 tabular-nums">
           <Figure label="Resultado">
             <Money>{`${gain > 0 ? "+" : ""}${formatReais(gain)}`}</Money>
           </Figure>
@@ -79,11 +79,11 @@ export function Component() {
           )}
         </dl>
       </header>
-      <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-4">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
         <Performance history={history} />
         <Allocation portfolio={portfolio} />
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Evolution history={history} />
         <MonthlyReturns history={history} />
         <IncomeByMonth

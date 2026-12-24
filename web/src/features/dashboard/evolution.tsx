@@ -28,7 +28,7 @@ export function Evolution({ history }: { history: Snapshot[] }) {
 
   return (
     <section className="flex flex-col gap-6 rounded-10 border border-default bg-card p-5">
-      <header className="flex items-center justify-between">
+      <header className="flex flex-wrap items-center justify-between gap-y-2">
         <h2 className="text-section">Evolução do patrimônio</h2>
         <ul className="flex gap-4 text-caption text-secondary">
           <LegendItem className={colours.cost}>aportado</LegendItem>

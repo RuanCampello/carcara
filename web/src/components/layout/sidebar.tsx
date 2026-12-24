@@ -24,7 +24,17 @@ const items = [
 
 export function Sidebar() {
   return (
-    <aside className="sticky top-0 flex h-dvh w-56 shrink-0 flex-col overflow-y-auto border-r border-default bg-app select-none">
+    // on a phone it is a menu, opened from the header
+    <aside
+      id="menu"
+      popover="auto"
+      onClick={(event) => {
+        if (event.target instanceof Element && event.target.closest("a")) {
+          event.currentTarget.hidePopover();
+        }
+      }}
+      className="fixed inset-y-0 right-auto left-0 h-dvh w-56 shrink-0 flex-col overflow-y-auto border-r border-default bg-app text-primary select-none backdrop:bg-black/60 open:flex motion-safe:open:animate-unfold md:sticky md:top-0 md:flex md:animate-none"
+    >
       <div className="relative h-38 shrink-0 overflow-hidden bg-accent">
         <img
           src={carcara}
@@ -39,7 +49,7 @@ export function Sidebar() {
             key={href}
             to={href}
             end
-            className="group flex h-9 shrink-0 items-center gap-2.5 rounded-6 px-2.5 font-medium text-secondary hover:text-primary aria-[current=page]:bg-raised aria-[current=page]:text-primary transition-colors"
+            className="group flex h-9 shrink-0 items-center gap-2.5 rounded-6 px-2.5 font-medium text-secondary max-md:h-11 hover:text-primary aria-[current=page]:bg-raised aria-[current=page]:text-primary transition-colors"
           >
             <Icon size={20} weight="bold" className="group-aria-[current=page]:text-accent" />
             {label}

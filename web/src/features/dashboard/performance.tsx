@@ -73,7 +73,7 @@ export function Performance({
 
   return (
     <section className="flex flex-col gap-4 rounded-10 border border-default bg-card p-5">
-      <header className="flex items-center justify-between">
+      <header className="flex flex-wrap items-center justify-between gap-y-2">
         <h2 className="text-section">Rentabilidade</h2>
         <Choices
           legend="Período"
@@ -86,7 +86,7 @@ export function Performance({
         />
       </header>
       {choices.length > 0 && (
-        <div role="group" aria-label="Comparar com" className="flex gap-1.5">
+        <div role="group" aria-label="Comparar com" className="flex flex-wrap gap-1.5">
           {choices.map((choice) => (
             <button
               key={choice}
@@ -105,7 +105,7 @@ export function Performance({
           ))}
         </div>
       )}
-      <div className="flex min-h-85 flex-1 gap-3 pb-6 pl-13 text-caption text-secondary tabular-nums">
+      <div className="flex min-h-85 flex-1 gap-3 pl-13 max-sm:flex-col max-sm:gap-10 sm:pb-6 text-caption text-secondary tabular-nums">
         <div
           className="relative flex-1 cursor-crosshair"
           onPointerMove={(event) => setHovered(nearestPoint(event, points.length))}
@@ -177,7 +177,7 @@ export function Performance({
             </span>
           ))}
         </div>
-        <dl className="flex w-24 shrink-0 flex-col justify-center gap-6">
+        <dl className="-ml-13 flex shrink-0 flex-wrap gap-6 sm:ml-0 sm:w-24 sm:flex-col sm:justify-center">
           {shown.map((series) => (
             <div key={series} className={`border-l pl-2 ${lines[series].border}`}>
               <dt>{lines[series].label}</dt>
