@@ -10,6 +10,8 @@ export const kindLabels: Record<IncomeKind, string> = {
   dividend: "Dividendo",
   jcp: "JCP",
   fii_income: "Rendimento",
+  interest: "Juros",
+  installment: "Parcela",
 };
 
 export function toPayment(income: Income): Payment {

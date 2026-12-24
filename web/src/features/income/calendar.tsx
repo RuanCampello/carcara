@@ -15,6 +15,8 @@ const filters: Record<Filter, string> = {
   jcp: "JCP",
   dividend: "Dividendos",
   fii_income: "Rendimentos",
+  interest: "Juros",
+  installment: "Parcelas",
   record: "Data com",
 };
 
@@ -24,6 +26,15 @@ const weekdays = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 type Entry = { name: string; kind: "received" | "expected" | "record"; net: number };
 
 const SHOWN = 2;
+
+function isOfTreasury(kind: string) {
+  return kind === "interest" || kind === "installment";
+}
+
+/** what only the tesouro pays is left out until something paid it */
+function isOffered(option: Filter, payments: Payment[]) {
+  return !isOfTreasury(option) || payments.some(({ kind }) => kind === option);
+}
 
 export function Calendar({
   payments,
@@ -39,6 +50,9 @@ export function Calendar({
   const [filter, setFilter] = useState<Filter>("all");
   const [chosen, setChosen] = useState<string | null>(null);
   const today = localToday();
+  const options = Object.fromEntries(
+    Object.entries(filters).filter(([option]) => isOffered(option as Filter, payments)),
+  ) as Record<Filter, string>;
   const period = monthKey(year, month);
   const days = new Date(year, month + 1, 0).getDate();
   const day = chosen?.startsWith(period) ? chosen : null;
@@ -49,19 +63,19 @@ export function Calendar({
     );
   const recordedOn = (date: string) =>
     filter === "all" || filter === "record"
-      ? payments.filter(({ record_date }) => record_date === date)
+      ? payments.filter(({ record_date, kind }) => record_date === date && !isOfTreasury(kind))
       : [];
 
   return (
-    <section className="flex rounded-10 border border-default bg-card">
-      <div className="min-w-0 flex-1 p-5">
-        <header className="flex items-center gap-3 pb-4">
+    <section className="flex flex-col rounded-10 border border-default bg-card lg:flex-row">
+      <div className="min-w-0 flex-1 p-3 sm:p-5">
+        <header className="flex flex-wrap items-center gap-3 pb-4">
           <MoveButton label="Mês anterior" icon={CaretLeftIcon} onClick={() => onMove(-1)} />
           <MoveButton label="Próximo mês" icon={CaretRightIcon} onClick={() => onMove(1)} />
           <h2 aria-live="polite" className="flex-1 text-number whitespace-nowrap">
             {monthNames[month]} de {year}
           </h2>
-          <Choices legend="Mostrar" options={filters} value={filter} onChange={setFilter} />
+          <Choices legend="Mostrar" options={options} value={filter} onChange={setFilter} />
         </header>
         <div className="grid grid-cols-7 gap-1 text-center text-caption text-secondary">
           {weekdays.map((weekday) => (
@@ -89,18 +103,18 @@ export function Calendar({
             );
           })}
         </ol>
-        <ul className="flex gap-4 pt-4 text-caption text-secondary">
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 pt-4 text-caption text-secondary">
           <LegendItem className="bg-accent-45">Recebido</LegendItem>
           <LegendItem className="border border-accent">Previsto</LegendItem>
           <LegendItem className="border border-dashed border-strong">Data com</LegendItem>
           <LegendItem className="border border-primary">Hoje</LegendItem>
         </ul>
       </div>
-      <aside className="relative w-77.5 shrink-0 border-l border-default">
-        {/* out of the flow, so that the calendar alone decides the height */}
+      <aside className="relative shrink-0 border-default max-lg:border-t lg:w-77.5 lg:border-l">
+        {/* beside the calendar it is out of the flow, so that the calendar alone decides the height */}
         <div
           key={day ?? period}
-          className="absolute inset-0 overflow-y-auto rounded-r-10 px-5 pb-5 scheme-dark"
+          className="px-5 pb-5 scheme-dark lg:absolute lg:inset-0 lg:overflow-y-auto lg:rounded-r-10"
         >
           {day ? (
             <DayDetail
@@ -140,7 +154,7 @@ function Day({
       aria-current={isToday ? "date" : undefined}
       aria-pressed={isChosen}
       onClick={onChoose}
-      className="flex h-28 w-full cursor-pointer flex-col gap-1 rounded-6 border border-transparent bg-app p-1.5 text-left transition-colors hover:border-strong disabled:cursor-default disabled:border-transparent disabled:text-secondary aria-[current=date]:border-primary aria-pressed:border-accent"
+      className="flex h-14 w-full cursor-pointer flex-col gap-1 rounded-6 border border-transparent bg-app p-1.5 text-left sm:h-28 transition-colors hover:border-strong disabled:cursor-default disabled:border-transparent disabled:text-secondary aria-[current=date]:border-primary aria-pressed:border-accent"
     >
       <span className="flex justify-between text-caption">
         {Number(date.slice(-2))}
@@ -150,7 +164,7 @@ function Day({
         <span
           key={`${kind} ${name}`}
           data-kind={kind}
-          className="flex w-full flex-col rounded-3 border border-accent px-1.5 py-0.5 text-micro text-primary tabular-nums data-[kind=received]:border-transparent data-[kind=received]:bg-accent-45 data-[kind=record]:border-dashed data-[kind=record]:border-strong"
+          className="flex w-full flex-col rounded-3 border border-accent text-micro max-sm:h-1.5 max-sm:*:hidden sm:px-1.5 sm:py-0.5 text-primary tabular-nums data-[kind=received]:border-transparent data-[kind=received]:bg-accent-45 data-[kind=record]:border-dashed data-[kind=record]:border-strong"
         >
           <span className="truncate font-semibold">{name}</span>
           <span className="truncate font-normal">

@@ -5,6 +5,8 @@ export type FoundAsset = Asset & {
   last_close: { price: string; on: string } | null;
   /** how many assets of this class match, including the ones left out */
   matches: number;
+  /** the ticker it used to have, when that is what was searched for */
+  former: string | null;
 };
 
 /** a registered CDB or alike that still has money in it */
@@ -98,6 +100,20 @@ export type CorporateEvent = CorporateEventDetails & {
 export async function fetchCorporateEvents(signal: AbortSignal): Promise<CorporateEvent[]> {
   const response = await fetch("/api/corporate-events", { signal });
   if (!response.ok) throw new Error(`GET /api/corporate-events answered ${response.status}`);
+  return response.json();
+}
+
+/** an asset that was still held when it matured, and what it paid back before taxes */
+export type Maturity = {
+  asset: Asset;
+  on: string;
+  quantity: string;
+  amount: string | null;
+};
+
+export async function fetchMaturities(signal: AbortSignal): Promise<Maturity[]> {
+  const response = await fetch("/api/maturities", { signal });
+  if (!response.ok) throw new Error(`GET /api/maturities answered ${response.status}`);
   return response.json();
 }
 

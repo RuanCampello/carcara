@@ -4,14 +4,22 @@ import { Money } from "@/components/money";
 import { hasUnits } from "@/features/positions/api";
 import { formatDate, formatQuantity, formatReais } from "@/lib/format";
 import { appearsAfter, useSlidingRows } from "@/lib/sliding-rows";
-import type { CorporateEvent, Trade } from "./api";
+import type { CorporateEvent, Maturity, Trade } from "./api";
 import { completion, eventLabels } from "./corporate-event";
 import { CorporateEventDialog } from "./corporate-event-dialog";
 import { DeleteTransaction } from "./delete-transaction";
 import { TransactionDialog } from "./new-transaction";
 import { sideLabels, tradeTotal } from "./trade";
 
-export function HistoryTable({ trades, events }: { trades: Trade[]; events: CorporateEvent[] }) {
+export function HistoryTable({
+  trades,
+  events,
+  maturities,
+}: {
+  trades: Trade[];
+  events: CorporateEvent[];
+  maturities: Maturity[];
+}) {
   const table = useSlidingRows();
   const [editing, setEditing] = useState<Trade | null>(null);
   const [deleting, setDeleting] = useState<Trade | null>(null);
@@ -51,8 +59,10 @@ export function HistoryTable({ trades, events }: { trades: Trade[]; events: Corp
             </tr>
           </thead>
           <tbody>
-            {byDate(trades, events).map((entry, order) =>
-              "side" in entry ? (
+            {byDate([...maturities, ...trades, ...events]).map((entry, order) =>
+              "on" in entry ? (
+                <MaturityRow key={`maturity ${entry.asset.id}`} maturity={entry} order={order} />
+              ) : "side" in entry ? (
                 <TradeRow
                   key={`trade ${entry.id}`}
                   trade={entry}
@@ -81,15 +91,39 @@ export function HistoryTable({ trades, events }: { trades: Trade[]; events: Corp
   );
 }
 
-/** latest first, with the splits of a day below its trades, as they come before them */
-function byDate(trades: Trade[], events: CorporateEvent[]) {
-  const dateOf = (entry: Trade | CorporateEvent) =>
-    "side" in entry ? entry.traded_on : entry.ex_date;
-  return [...trades, ...events].sort((a, b) => dateOf(b).localeCompare(dateOf(a)));
+type Entry = Maturity | Trade | CorporateEvent;
+
+/** latest first, keeping the order of what happened on the same day */
+function byDate(entries: Entry[]) {
+  const dateOf = (entry: Entry) =>
+    "on" in entry ? entry.on : "side" in entry ? entry.traded_on : entry.ex_date;
+  return entries.sort((a, b) => dateOf(b).localeCompare(dateOf(a)));
 }
 
 const rowClassName =
   "h-12 not-last:*:border-b *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]";
+
+function MaturityRow({ maturity, order }: { maturity: Maturity; order: number }) {
+  const { asset, on, quantity, amount } = maturity;
+
+  return (
+    <tr style={appearsAfter(order)} className={rowClassName}>
+      <td className="pl-5 text-left text-secondary">{formatDate(on)}</td>
+      <td className="text-left text-secondary">Vencimento</td>
+      <th title={asset.name} className="truncate text-left font-semibold">
+        {asset.name}
+      </th>
+      <td className="text-secondary">
+        {hasUnits(asset) ? <Money mask="••••">{formatQuantity(Number(quantity))}</Money> : "–"}
+      </td>
+      <td className="text-secondary">
+        {hasUnits(asset) && amount !== null ? formatReais(Number(amount) / Number(quantity)) : "–"}
+      </td>
+      <td>{amount === null ? "–" : <Money>{formatReais(Number(amount))}</Money>}</td>
+      <td />
+    </tr>
+  );
+}
 
 function CorporateEventRow({
   event,

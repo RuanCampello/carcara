@@ -14,7 +14,7 @@ import {
 } from "./types";
 
 /** an asset that exists, or a product to register a new one of */
-export type Choice = { asset: Omit<FoundAsset, "matches"> } | { product: Product };
+export type Choice = { asset: Omit<FoundAsset, "matches" | "former"> } | { product: Product };
 
 type Results = { query: string; type: SearchedClass | null; found: FoundAsset[] | null };
 
@@ -304,6 +304,9 @@ function foundGroups(
         <>
           {asset.ticker && <strong className="w-20 shrink-0 font-semibold">{asset.ticker}</strong>}
           <span className="min-w-0 flex-1 truncate text-secondary">{asset.name}</span>
+          {asset.former && (
+            <span className="text-caption text-secondary">antes {asset.former}</span>
+          )}
           {asset.last_close && (
             <span className="text-caption text-secondary tabular-nums">
               {formatReais(Number(asset.last_close.price))}
