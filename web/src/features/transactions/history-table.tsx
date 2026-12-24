@@ -34,7 +34,7 @@ export function HistoryTable({
         <table
           ref={table}
           aria-labelledby="history"
-          className="w-full min-w-200 table-fixed border-separate border-spacing-0 text-right whitespace-nowrap tabular-nums"
+          className="w-full min-w-250 table-fixed border-separate border-spacing-0 text-right whitespace-nowrap tabular-nums"
         >
           <colgroup>
             <col className="w-35" />
