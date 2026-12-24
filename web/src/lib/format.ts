@@ -52,9 +52,9 @@ export const formatWholeReais = wholeReais.format;
 /** turns 150000 into "R$ 150 mil" */
 export const formatRoundReais = roundReais.format;
 
-/** turns 0.046 into "+4,6 p.p." */
+/** turns 0.046 into "+4,6%" */
 export function formatPoints(share: number) {
-  return `${points.format(share * 100)} p.p.`;
+  return `${points.format(share * 100)}%`;
 }
 
 /** turns 3512 into "3,5" */

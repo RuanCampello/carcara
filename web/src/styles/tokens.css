@@ -32,17 +32,11 @@
   --chart-neutral: #8b8795;
 }
 
-:root[data-theme="red"],
-[data-accent="red"] {
+:root[data-theme="red"] {
   --accent-base: #ff5449;
   --accent-70: #ba423c;
   --accent-45: #823331;
   --accent-20: #4b2426;
-}
-
-/* shows a colour other than the one in use */
-[data-accent="purple"] {
-  --accent-base: #a276ff;
 }
 
 @theme inline {

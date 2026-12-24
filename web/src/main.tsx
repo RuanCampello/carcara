@@ -17,10 +17,7 @@ import * as preferences from "./routes/preferences";
 import * as positions from "./routes/positions";
 import * as scores from "./routes/scores";
 import * as transactions from "./routes/transactions";
-import { applyAccent } from "./features/preferences/accent";
 import "./styles/index.css";
-
-applyAccent();
 
 const router = createBrowserRouter([
   { path: "/login", HydrateFallback: () => null, ErrorBoundary: Unreachable, ...login },
