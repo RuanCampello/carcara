@@ -1,16 +1,17 @@
 use super::{
-    Api, Error, Result,
+    Api, App, Error, Result,
     assets::{Asset, Close, QuotedAsset},
     fixed_income, trades,
 };
-use axum::Json;
+use axum::{Json, extract::State};
 use carcara_core::position::Position;
 use rust_decimal::Decimal;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
-/// an asset the user holds now, valued at its last close or, for fixed income, by what it accrued
-/// without either there is no value or gain
+/// an asset the user holds now, valued at its last close, which for a coin is its price right now,
+/// or, for fixed income, by what it accrued
+/// without any of them there is no value or gain
 #[derive(Serialize)]
 pub struct Holding {
     asset: Asset,
@@ -24,7 +25,7 @@ pub struct Holding {
 
 pub const DECIMALS: u32 = 8;
 
-pub async fn list(api: Api) -> Result<Json<Vec<Holding>>> {
+pub async fn list(State(app): State<App>, api: Api) -> Result<Json<Vec<Holding>>> {
     let mut connection = api.db.acquire().await?;
 
     let mut events = trades::events(&mut connection, api.user_id, None).await?;
@@ -57,19 +58,32 @@ pub async fn list(api: Api) -> Result<Json<Vec<Holding>>> {
     .fetch_all(&mut *connection)
     .await?;
 
+    // the prices may take a while, and the other requests may need the connection
+    drop(connection);
+    let prices = match assets.iter().any(|quoted| quoted.asset.coin().is_some()) {
+        true => app.prices.get().await,
+        false => Arc::default(),
+    };
+
     let holdings = assets.into_iter().map(|quoted| {
         let position = held[&quoted.asset.id];
         let accrued = accrued.get(&quoted.asset.id).copied();
-        Holding::new(position, quoted, accrued)
+        let live = quoted.asset.coin().and_then(|coin| prices.get(coin)).copied();
+        Holding::new(position, quoted, live, accrued)
     });
 
     Ok(Json(holdings.collect()))
 }
 
 impl Holding {
-    fn new(position: Position, quoted: QuotedAsset, accrued: Option<Decimal>) -> Self {
+    fn new(
+        position: Position,
+        quoted: QuotedAsset,
+        live: Option<Decimal>,
+        accrued: Option<Decimal>,
+    ) -> Self {
         let tidy = |value: Decimal| value.round_dp(DECIMALS).normalize();
-        let last_close = quoted.last_close();
+        let last_close = live.map(Close::live).or_else(|| quoted.last_close());
         let value = accrued.or_else(|| last_close.map(|close| close.price * position.quantity()));
 
         Self {

@@ -6,7 +6,7 @@ with input as (
 matching as (
     select id, ticker, display_name, name, class,
         case
-            when starts_with(ticker, query) then 4
+            when starts_with(ticker, query) or name = query then 4
             when starts_with(name, query) then 3
             when strpos(name, ' ' || query) > 0 then 2
             when strpos(name, query) > 0 then 1
@@ -20,8 +20,8 @@ matching as (
                 where asset_id = asset.id and length(query) >= 4
                     and starts_with(former_ticker.ticker, query)
             ) as former,
-            -- b3 only sends capitals without accents, unlike the names of what users register
-            case when user_id is null then name else upper(unaccent(name)) end as name
+            -- only the names of what users register have accents
+            case when user_id is null then upper(name) else upper(unaccent(name)) end as name
         from asset
     ) asset, input
     where (user_id is null or user_id = $2) and (

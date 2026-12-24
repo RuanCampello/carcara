@@ -187,6 +187,8 @@ impl Ledger {
             .flatten()
             .chain(&indices.cdi)
             .map(|point| point.on)
+            // coins trade every day, but the portfolio is told by business days
+            .filter(|day| day.weekday().number_from_monday() <= 5)
             .chain(events.values().flatten().map(|event| event.on))
             .filter(|&date| date >= since)
             .collect();

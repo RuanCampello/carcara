@@ -114,12 +114,13 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// the latest day of B3, which unlike coins rests on weekends and holidays
 async fn latest_quote(pool: &PgPool) -> sqlx::Result<Option<NaiveDate>> {
     sqlx::query_scalar(
         "select max(quoted_on)
         from quote
         join asset on asset.id = asset_id
-        where user_id is null and ticker is not null",
+        where user_id is null and ticker is not null and class <> 'crypto'",
     )
     .fetch_one(pool)
     .await
@@ -300,6 +301,22 @@ mod tests {
         weekdays_after(latest.parse().unwrap(), today.parse().unwrap())
             .map(|day| day.to_string())
             .collect()
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn coins_do_not_hide_missing_days_of_b3(pool: PgPool) {
+        sqlx::raw_sql(
+            "insert into asset (class, ticker, name) values
+                ('stock', 'ITSA4', 'ITAUSA'), ('crypto', 'BTC', 'Bitcoin');
+            insert into quote (asset_id, quoted_on, close)
+            select id, date '2026-12-18' + 2 * (class = 'crypto')::int, 1 from asset",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let friday = NaiveDate::from_ymd_opt(2026, 12, 18);
+        assert_eq!(latest_quote(&pool).await.unwrap(), friday);
     }
 
     #[test]

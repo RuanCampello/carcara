@@ -101,7 +101,7 @@ async fn successions(pool: &PgPool) -> sqlx::Result<Vec<Succession>> {
             join lateral (
                 select quoted_on, close from quote where asset_id = id order by quoted_on desc limit 1
             ) last on true
-            where user_id is null and ticker is not null and first.close > 0 and last.close > 0
+            where user_id is null and ticker is not null and class <> 'crypto' and first.close > 0 and last.close > 0
         )
         select old.id as old_id, old.ticker as old_ticker, old.name as old_name, old.until,
             new.id as new_id, new.ticker as new_ticker, new.name as new_name

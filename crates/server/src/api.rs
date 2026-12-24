@@ -15,6 +15,7 @@ mod scores;
 mod targets;
 mod trades;
 
+use crate::crypto::LivePrices;
 use attempts::Attempts;
 use axum::{
     Json, Router,
@@ -37,6 +38,7 @@ struct App {
     open: bool,
     oauth: Arc<Oauth>,
     attempts: Arc<Attempts>,
+    prices: Arc<LivePrices>,
 }
 
 /// what the routes of a signed in user need: the database and whose data to use
@@ -142,6 +144,7 @@ pub async fn router(pool: PgPool, open: bool, oauth: Oauth) -> sqlx::Result<Rout
             open,
             oauth: Arc::new(oauth),
             attempts: Arc::default(),
+            prices: Arc::default(),
         }))
 }
 
@@ -505,7 +508,9 @@ mod tests {
         let router = router(pool.clone()).await.unwrap();
         for (ticker, name) in [
             ("AUAU3", "PETZCOBASI"),
+            ("BCH", "Bitcoin Cash"),
             ("BRST3", "BRISANET"),
+            ("BTC", "Bitcoin"),
             ("HETA4", "HERCULES"),
             ("ITUB4", "ITAUUNIBANCO"),
             ("PETR4", "PETROBRAS"),
@@ -522,6 +527,7 @@ mod tests {
             ("petrobraz", &["PETR4"]),
             ("ita%C3%BA", &["ITUB4"]),
             ("vael3", &["VALE3", "RAIL3"]),
+            ("bitcoin", &["BTC", "BCH"]),
             ("xqj", &[]),
         ] {
             let found = fetch(&router, &format!("/api/assets?query={query}")).await;

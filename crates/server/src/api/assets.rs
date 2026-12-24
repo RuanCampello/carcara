@@ -1,4 +1,5 @@
 use super::{Api, Result};
+use crate::history;
 use axum::{Json, extract::Query};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -97,6 +98,20 @@ pub async fn search(
         .await?;
 
     Ok(Json(matched.into_iter().map(Match::from).collect()))
+}
+
+impl Asset {
+    /// its ticker, if it is a cryptocurrency
+    pub fn coin(&self) -> Option<&str> {
+        self.ticker.as_deref().filter(|_| self.class == "crypto")
+    }
+}
+
+impl Close {
+    /// what something that never stops trading is worth right now
+    pub fn live(price: Decimal) -> Self {
+        Self { price: price.normalize(), on: history::today() }
+    }
 }
 
 impl QuotedAsset {

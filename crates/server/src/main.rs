@@ -1,6 +1,7 @@
 mod api;
 mod b3;
 mod bonuses;
+mod crypto;
 mod cvm;
 mod fund_payouts;
 mod history;
