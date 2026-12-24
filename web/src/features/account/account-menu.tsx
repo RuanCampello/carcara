@@ -13,17 +13,17 @@ export function AccountMenu({ account }: { account: Account }) {
       <button
         type="button"
         popoverTarget="account-menu"
-        className="flex h-11 cursor-pointer items-center gap-2.5 rounded-6 border border-default pr-3.5 pl-1.5 transition-colors hover:border-strong"
+        className="flex h-11 cursor-pointer items-center gap-2.5 rounded-6 border border-default px-1.5 sm:pr-3.5 transition-colors hover:border-strong"
       >
         <span className="flex size-8 items-center justify-center rounded-3 bg-inverse font-bold text-on-accent">
           {[...account.name][0].toUpperCase()}
         </span>
-        <span className="max-w-32 truncate">{account.name}</span>
+        <span className="max-w-32 truncate max-sm:hidden">{account.name}</span>
       </button>
       <div
         id="account-menu"
         popover="auto"
-        className="fixed inset-auto top-15 right-6 w-60 rounded-10 border border-strong bg-raised p-2 text-primary motion-safe:open:animate-unfold xl:right-9"
+        className="fixed inset-auto top-15 right-4 w-60 rounded-10 border border-strong bg-raised p-2 text-primary motion-safe:open:animate-unfold md:right-6 xl:right-9"
       >
         <p className="truncate px-2.5 pt-1.5 font-semibold">{account.name}</p>
         <p className="truncate px-2.5 pb-2 text-caption text-secondary">{account.email}</p>

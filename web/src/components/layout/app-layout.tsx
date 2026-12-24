@@ -6,12 +6,12 @@ import { Notice, RetryButton } from "@/components/page";
 import { fetchSession } from "@/features/account/api";
 
 export async function loader({ request: { signal } }: LoaderFunctionArgs) {
-  const { account } = await fetchSession(signal);
-  return account ?? redirect("/login");
+  const { account, providers } = await fetchSession(signal);
+  return account ? { account, providers } : redirect("/login");
 }
 
 export function AppLayout({ actions }: { actions: ReactNode }) {
-  const account = useLoaderData<typeof loader>();
+  const { account } = useLoaderData<typeof loader>();
   const [valuesHidden, setValuesHidden] = useState(false);
 
   return (
@@ -24,7 +24,7 @@ export function AppLayout({ actions }: { actions: ReactNode }) {
           actions={actions}
           account={account}
         />
-        <main className="flex flex-col gap-4 px-6 py-5 xl:px-9 xl:py-7">
+        <main className="flex flex-col gap-4 px-4 py-5 md:px-6 xl:px-9 xl:py-7">
           <Outlet />
         </main>
       </div>

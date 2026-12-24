@@ -1,9 +1,16 @@
 import { EyeIcon, EyeSlashIcon } from "@phosphor-icons/react";
 import { useState } from "react";
-import { redirect, useLoaderData, useNavigate, type LoaderFunctionArgs } from "react-router";
+import {
+  redirect,
+  useLoaderData,
+  useNavigate,
+  useSearchParams,
+  type LoaderFunctionArgs,
+} from "react-router";
 import { DialogError } from "@/components/dialog";
 import { Field, FieldBox } from "@/components/fields";
 import { fetchSession, signIn, signUp } from "@/features/account/api";
+import { providers as details, refusal } from "@/features/account/providers";
 import { useSubmit } from "@/features/account/use-submit";
 import { Woodcut } from "@/features/account/woodcut";
 
@@ -13,10 +20,11 @@ export async function loader({ request: { signal } }: LoaderFunctionArgs) {
 }
 
 export function Component() {
-  const { can_sign_up } = useLoaderData<typeof loader>();
+  const { can_sign_up, providers } = useLoaderData<typeof loader>();
   const navigate = useNavigate();
+  const [search] = useSearchParams();
   const { busy, error, submit } = useSubmit(() => navigate("/"));
-  const [creating, setCreating] = useState(can_sign_up);
+  const [creating, setCreating] = useState(can_sign_up && !search.has("refused"));
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -26,7 +34,7 @@ export function Component() {
   return (
     <div className="grid h-dvh md:grid-cols-2">
       <main className="relative flex overflow-y-auto px-6 py-20">
-        <p className="absolute top-9 left-10 text-section">Carcará</p>
+        <p className="absolute top-9 left-6 text-section md:left-10">Carcará</p>
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -75,7 +83,7 @@ export function Component() {
               <Eye size={20} weight="bold" />
             </button>
           </FieldBox>
-          <DialogError>{error}</DialogError>
+          <DialogError>{error ?? refusal(search)}</DialogError>
           <button
             type="submit"
             disabled={busy}
@@ -83,6 +91,28 @@ export function Component() {
           >
             {creating ? "Criar conta" : "Entrar"}
           </button>
+          {providers.length > 0 && (
+            <>
+              <p className="flex items-center gap-3 text-caption text-secondary before:h-px before:flex-1 before:bg-raised after:h-px after:flex-1 after:bg-raised">
+                ou
+              </p>
+              <div className="flex gap-2">
+                {providers.map((provider) => {
+                  const { name, icon: Icon } = details[provider];
+                  return (
+                    <a
+                      key={provider}
+                      href={`/api/oauth/${provider}`}
+                      className="flex h-10 flex-1 items-center justify-center gap-2 rounded-6 border border-strong font-bold transition-colors hover:bg-raised"
+                    >
+                      <Icon size={18} weight="bold" />
+                      {name}
+                    </a>
+                  );
+                })}
+              </div>
+            </>
+          )}
           {can_sign_up && (
             <p className="text-secondary">
               {creating ? "Já tem conta?" : "Não tem conta?"}{" "}

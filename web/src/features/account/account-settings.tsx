@@ -1,14 +1,15 @@
 import { useState } from "react";
-import { useRevalidator } from "react-router";
+import { useRevalidator, useSearchParams } from "react-router";
 import { Dialog, DialogActions, DialogError, DialogForm } from "@/components/dialog";
 import { Field } from "@/components/fields";
-import { changePassword, updateAccount, type Account } from "./api";
+import { changePassword, unlink, updateAccount, type Account, type Provider } from "./api";
+import { providers, refusal } from "./providers";
 import { useSubmit } from "./use-submit";
 
 const secondary =
   "h-11 cursor-pointer rounded-6 border border-strong px-4 font-bold transition-colors hover:bg-raised";
 
-export function AccountSettings({ account }: { account: Account }) {
+export function AccountSettings({ account, offered }: { account: Account; offered: Provider[] }) {
   const { revalidate } = useRevalidator();
   const { busy, error, submit } = useSubmit(revalidate);
   const [name, setName] = useState(account.name);
@@ -51,31 +52,80 @@ export function AccountSettings({ account }: { account: Account }) {
             Salvar
           </button>
           <button type="button" onClick={() => setChanging(true)} className={secondary}>
-            Trocar senha
+            {account.has_password ? "Trocar senha" : "Criar senha"}
           </button>
         </div>
       </form>
-      {changing && <PasswordDialog onClose={() => setChanging(false)} />}
+      {offered.length > 0 && <Connections account={account} offered={offered} />}
+      {changing && (
+        <PasswordDialog hasPassword={account.has_password} onClose={() => setChanging(false)} />
+      )}
     </section>
   );
 }
 
-function PasswordDialog({ onClose }: { onClose: () => void }) {
-  const { busy, error, submit } = useSubmit(onClose);
+function Connections({ account, offered }: { account: Account; offered: Provider[] }) {
+  const { revalidate } = useRevalidator();
+  const { busy, error, submit } = useSubmit(revalidate);
+  const [search] = useSearchParams();
+
+  return (
+    <div className="mt-5 flex flex-col gap-3">
+      <ul className="border-b border-default">
+        {offered.map((provider) => {
+          const { name, icon: Icon } = providers[provider];
+          const linked = account.linked.includes(provider);
+          const isLastWayIn = !account.has_password && account.linked.length === 1;
+          return (
+            <li key={provider} className="flex h-14 items-center gap-2.5 border-t border-default">
+              <Icon size={20} weight="bold" />
+              <span className="flex-1 font-semibold">{name}</span>
+              {linked ? (
+                <button
+                  type="button"
+                  disabled={busy || isLastWayIn}
+                  title={isLastWayIn ? "Crie uma senha antes" : undefined}
+                  onClick={() => submit(() => unlink(provider))}
+                  className="cursor-pointer text-secondary transition-colors enabled:hover:text-primary disabled:cursor-default disabled:opacity-40"
+                >
+                  Desconectar
+                </button>
+              ) : (
+                <a href={`/api/oauth/${provider}`} className="text-accent hover:underline">
+                  Conectar
+                </a>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <DialogError>{error ?? refusal(search)}</DialogError>
+    </div>
+  );
+}
+
+function PasswordDialog({ hasPassword, onClose }: { hasPassword: boolean; onClose: () => void }) {
+  const { revalidate } = useRevalidator();
+  const { busy, error, submit } = useSubmit(async () => {
+    await revalidate();
+    onClose();
+  });
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
 
   return (
-    <Dialog title="Trocar senha" className="w-105" onClose={onClose}>
+    <Dialog title={hasPassword ? "Trocar senha" : "Criar senha"} className="w-105" onClose={onClose}>
       <DialogForm onSubmit={() => submit(() => changePassword(current, password))}>
-        <Field
-          label="Senha atual"
-          type="password"
-          autoComplete="current-password"
-          value={current}
-          required
-          onChange={(event) => setCurrent(event.target.value)}
-        />
+        {hasPassword && (
+          <Field
+            label="Senha atual"
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            required
+            onChange={(event) => setCurrent(event.target.value)}
+          />
+        )}
         <Field
           label="Nova senha"
           type="password"
@@ -90,8 +140,8 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
           {error?.startsWith("E-mail") ? "A senha atual não é essa." : error}
         </DialogError>
         <DialogActions
-          confirm="Trocar"
-          disabled={!current || password.length < 8 || busy}
+          confirm={hasPassword ? "Trocar" : "Criar"}
+          disabled={(hasPassword && !current) || password.length < 8 || busy}
           onCancel={onClose}
         />
       </DialogForm>

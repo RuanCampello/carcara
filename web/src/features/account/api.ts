@@ -1,7 +1,17 @@
-export type Account = { name: string; email: string };
+/** a way in without a password */
+export type Provider = "github" | "google";
+
+type Profile = { name: string; email: string };
+
+export type Account = Profile & { has_password: boolean; linked: Provider[] };
 
 /** who is signed in, and whether someone new could create an account */
-export type Session = { account: Account | null; can_sign_up: boolean };
+export type Session = {
+  account: Account | null;
+  can_sign_up: boolean;
+  /** the ones this server has keys for */
+  providers: Provider[];
+};
 
 export async function fetchSession(signal: AbortSignal): Promise<Session> {
   const response = await fetch("/api/session", { signal });
@@ -13,7 +23,7 @@ export function signIn(email: string, password: string) {
   return send("POST", "/api/session", { email, password });
 }
 
-export function signUp(account: Account & { password: string }) {
+export function signUp(account: Profile & { password: string }) {
   return send("POST", "/api/account", account);
 }
 
@@ -21,12 +31,16 @@ export function signOut() {
   return send("DELETE", "/api/session");
 }
 
-export function updateAccount(account: Account) {
+export function updateAccount(account: Profile) {
   return send("PUT", "/api/account", account);
 }
 
 export function changePassword(current: string, password: string) {
   return send("PUT", "/api/account/password", { current, new: password });
+}
+
+export function unlink(provider: Provider) {
+  return send("DELETE", `/api/oauth/${provider}`);
 }
 
 /** answers null when it went well, or why it did not */
@@ -44,5 +58,6 @@ const refusals: Record<number, string> = {
   401: "E-mail ou senha incorretos.",
   403: "Este servidor não aceita novas contas.",
   409: "Já existe uma conta com este e-mail.",
+  429: "Muitas tentativas. Espere alguns minutos e tente de novo.",
   422: "Confira o e-mail e use uma senha de pelo menos 8 caracteres.",
 };
