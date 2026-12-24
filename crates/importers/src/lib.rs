@@ -1,8 +1,10 @@
 pub mod b3_index;
 pub mod cotahist;
 pub mod cvm;
+pub mod fund_notices;
 pub mod negotiation;
 pub mod payouts;
 pub mod sgs;
+pub mod sidra;
 pub mod supplement;
 pub mod treasury;

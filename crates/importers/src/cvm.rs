@@ -2,7 +2,7 @@ use chrono::{NaiveDate, TimeDelta};
 use rust_decimal::Decimal;
 use std::{
     collections::BTreeMap,
-    io::{self, BufRead},
+    io::{self, BufRead, Read},
     str,
 };
 
@@ -94,6 +94,54 @@ pub fn capitals(
     )?;
 
     Ok(capitals)
+}
+
+/// reads the tickers and the CNPJ of who issued them from the securities file of the FCA (`valor_mobiliario`)
+/// a company may write several in one field, in any way it likes
+pub fn tickers(securities: impl BufRead) -> Result<Vec<(String, String)>> {
+    let mut tickers = Vec::new();
+    each_record(securities, ["CNPJ_Companhia", "Codigo_Negociacao"], |[cnpj, codes]| {
+        let cnpj = text(cnpj)?;
+        let codes = codes
+            .split(|byte| !byte.is_ascii_alphanumeric())
+            .filter(|code| is_ticker(code))
+            .filter_map(text);
+        tickers.extend(codes.map(|code| (code.to_ascii_uppercase(), cnpj.to_owned())));
+        Some(())
+    })?;
+
+    Ok(tickers)
+}
+
+/// reads the code of each fund, which its ISIN has after the country, and its CNPJ from the
+/// general table of the monthly reports (`geral`)
+pub fn fund_codes(reports: impl BufRead) -> Result<Vec<(String, String)>> {
+    // the first column was renamed in 2021, when funds were split into classes
+    let mut lines = reports;
+    let mut header = Vec::new();
+    lines.read_until(b'\n', &mut header)?;
+    let cnpj = if fields(&header).any(|name| name == b"CNPJ_Fundo") {
+        "CNPJ_Fundo"
+    } else {
+        "CNPJ_Fundo_Classe"
+    };
+
+    let mut codes = Vec::new();
+    each_record(header.chain(lines), [cnpj, "Codigo_ISIN"], |[cnpj, isin]| {
+        let isin = isin.trim_ascii();
+        if isin.len() == 12 && isin.starts_with(b"BR") {
+            codes.push((text(&isin[2..6])?.to_ascii_uppercase(), text(cnpj)?.to_owned()));
+        }
+        Some(())
+    })?;
+
+    Ok(codes)
+}
+
+fn is_ticker(code: &[u8]) -> bool {
+    matches!(code.len(), 5 | 6)
+        && code[0].is_ascii_alphabetic()
+        && code[4..].iter().all(u8::is_ascii_digit)
 }
 
 fn text(field: &[u8]) -> Option<&str> {
@@ -203,6 +251,29 @@ mod tests {
             capitals(&counts[..], &counts[..], &[]),
             Err(Error::MissingColumn("CD_CONTA"))
         ));
+    }
+
+    #[test]
+    fn finds_the_tickers_however_they_are_written() {
+        let securities = b"CNPJ_Companhia;Valor_Mobiliario;Codigo_Negociacao\r\n\
+            1;A\xe7\xf5es Ordin\xe1rias;elet3 / ELET6\r\n2;Deb\xeantures;\r\n3;Units;N/A, TAEE11\r\n";
+
+        let expected = [("ELET3", "1"), ("ELET6", "1"), ("TAEE11", "3")];
+        assert_eq!(
+            tickers(&securities[..]).unwrap(),
+            expected.map(|(ticker, cnpj)| (ticker.to_owned(), cnpj.to_owned()))
+        );
+    }
+
+    #[test]
+    fn finds_the_codes_of_the_funds_in_both_layouts() {
+        let old =
+            b"CNPJ_Fundo;Data_Referencia;Codigo_ISIN\n1;2019-01-01;BRHGLGCTF004\n2;2019-01-01;\n";
+        let new = b"Tipo;CNPJ_Fundo_Classe;Codigo_ISIN\nClasse;1;BRHGLGCTF004\n";
+        let expected = [("HGLG".to_owned(), "1".to_owned())];
+
+        assert_eq!(fund_codes(&old[..]).unwrap(), expected);
+        assert_eq!(fund_codes(&new[..]).unwrap(), expected);
     }
 
     #[test]

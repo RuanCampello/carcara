@@ -5,7 +5,9 @@ edition = "2024"
 
 [dependencies]
 calamine = "0.40.0"
+carcara-core = { path = "../core" }
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+quick-xml = "0.42.0"
 rust_decimal = "1.43.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

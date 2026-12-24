@@ -1,3 +1,4 @@
+use carcara_core::treasury::{Kind, Title};
 use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
 use std::io::{self, BufRead};
@@ -6,18 +7,10 @@ use std::io::{self, BufRead};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Price {
     /// as the Tesouro sells it, such as Tesouro Selic 2031
-    pub title: String,
-    pub indexer: Indexer,
+    pub name: String,
+    pub title: Title,
     pub on: NaiveDate,
     pub value: Decimal,
-}
-
-/// what the return of a title follows
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Indexer {
-    Selic,
-    Fixed,
-    Inflation,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -35,7 +28,7 @@ const HEADER: &str = "Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Ta
 const FIRST_MATURITY: i32 = 2014;
 
 /// reads the prices after a day in the Tesouro Transparente history (`precotaxatesourodireto.csv`)
-/// titles that pay interest twice a year are skipped, as their price drops by what they pay
+/// titles that follow the IGP-M, not sold since 2006, are skipped
 pub fn prices(
     file: impl BufRead,
     after: Option<NaiveDate>,
@@ -60,15 +53,18 @@ impl Price {
         let (kind, matures_on, on) = (fields.next()?, date(fields.next()?)?, date(fields.next()?)?);
         let value = fields.nth(3)?;
 
-        // the last two pay it back in installments, and go by the year of the first
-        let (indexer, installment_years) = match kind {
-            "Tesouro Selic" => (Indexer::Selic, 0),
-            "Tesouro Prefixado" => (Indexer::Fixed, 0),
-            "Tesouro IPCA+" => (Indexer::Inflation, 0),
-            "Tesouro Educa+" => (Indexer::Inflation, 4),
-            "Tesouro Renda+ Aposentadoria Extra" => (Indexer::Inflation, 19),
+        let (label, kind) = match kind {
+            "Tesouro Selic" => (kind, Kind::Selic),
+            "Tesouro Prefixado" => (kind, Kind::Fixed),
+            "Tesouro Prefixado com Juros Semestrais" => (kind, Kind::FixedInterest),
+            "Tesouro IPCA+" => (kind, Kind::Inflation),
+            "Tesouro IPCA+ com Juros Semestrais" => (kind, Kind::InflationInterest),
+            "Tesouro Educa+" => (kind, Kind::Education),
+            "Tesouro Renda+ Aposentadoria Extra" => (kind, Kind::Retirement),
             _ => return Some(None),
         };
+        // the ones paid back in parts go by the year of the first
+        let part_years = kind.installments().map_or(0, |count| count.get().cast_signed() / 12 - 1);
         let is_known = after.is_some_and(|after| on <= after);
         if is_known || matures_on.year() < FIRST_MATURITY {
             return Some(None);
@@ -76,8 +72,8 @@ impl Price {
         let value = Decimal::from_str_exact(&value.replace('.', "").replace(',', ".")).ok()?;
 
         Some((value > Decimal::ZERO).then(|| Self {
-            title: format!("{kind} {}", matures_on.year() - installment_years),
-            indexer,
+            name: format!("{label} {}", matures_on.year() - part_years),
+            title: Title { kind, matures_on },
             on,
             value,
         }))
@@ -93,10 +89,10 @@ mod tests {
         prices(file.as_bytes(), after.map(|day| day.parse().unwrap())).collect()
     }
 
-    fn price(title: &str, indexer: Indexer, on: &str, value: &str) -> Price {
+    fn price(name: &str, (kind, matures_on): (Kind, &str), on: &str, value: &str) -> Price {
         Price {
-            title: title.to_owned(),
-            indexer,
+            name: name.to_owned(),
+            title: Title { kind, matures_on: matures_on.parse().unwrap() },
             on: on.parse().unwrap(),
             value: value.parse().unwrap(),
         }
@@ -111,11 +107,16 @@ mod tests {
         assert_eq!(
             read(records, None).unwrap(),
             [
-                price("Tesouro Selic 2031", Indexer::Selic, "2026-12-22", "20463.58"),
-                price("Tesouro Educa+ 2026", Indexer::Inflation, "2026-12-22", "3364.95"),
+                price("Tesouro Selic 2031", (Kind::Selic, "2031-03-01"), "2026-12-22", "20463.58"),
+                price(
+                    "Tesouro Educa+ 2026",
+                    (Kind::Education, "2030-12-15"),
+                    "2026-12-22",
+                    "3364.95"
+                ),
                 price(
                     "Tesouro Renda+ Aposentadoria Extra 2030",
-                    Indexer::Inflation,
+                    (Kind::Retirement, "2049-12-15"),
                     "2026-12-22",
                     "2075.03"
                 ),
@@ -125,7 +126,7 @@ mod tests {
 
     #[test]
     fn skips_what_it_cannot_value_and_what_is_known() {
-        let records = "Tesouro IPCA+ com Juros Semestrais;15/08/2050;22/12/2026;7;7;4100,00;4000,00;4000,00\n\
+        let records = "Tesouro IGPM+ com Juros Semestrais;01/01/2031;22/12/2026;7;7;4100,00;4000,00;4000,00\n\
             Tesouro Prefixado;01/07/2010;22/12/2009;9;9;950,00;949,00;949,00\n\
             Tesouro Prefixado;01/01/2029;21/12/2026;13;13;774,00;772,00;772,00\n\
             Tesouro Prefixado;01/01/2029;22/12/2026;13;13;775,18;0,00;773,15\n\
@@ -133,7 +134,12 @@ mod tests {
 
         assert_eq!(
             read(records, Some("2026-12-21")).unwrap(),
-            [price("Tesouro Prefixado 2029", Indexer::Fixed, "2026-12-23", "774.5")]
+            [price(
+                "Tesouro Prefixado 2029",
+                (Kind::Fixed, "2029-01-01"),
+                "2026-12-23",
+                "774.5"
+            )]
         );
     }
 
