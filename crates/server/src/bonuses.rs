@@ -46,7 +46,8 @@ pub enum Error {
     Reports(#[from] cvm::Error),
 }
 
-const FIRST_YEAR: i32 = 2011;
+/// CVM did not publish the share counts of the companies before
+const FIRST_YEAR: i32 = 2020;
 /// companies still file and correct the reports of the last two years
 const REFRESH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -136,13 +137,15 @@ impl Undeclared {
 }
 
 impl Reports {
-    fn around(day: NaiveDate) -> [Self; 3] {
+    fn around(day: NaiveDate) -> impl Iterator<Item = Self> {
         let year = day.year();
         [
             Self { form: Form::Yearly, year: year - 1 },
             Self { form: Form::Quarterly, year },
             Self { form: Form::Yearly, year },
         ]
+        .into_iter()
+        .filter(|reports| reports.year >= FIRST_YEAR)
     }
 
     fn file(self) -> Yearly {
