@@ -91,21 +91,31 @@ const QUANTITY_LIMIT: u64 = 10_000_000_000;
 pub const PRICE_LIMIT: u64 = 100_000_000;
 
 pub async fn list(api: Api) -> Result<Json<Vec<Listed>>> {
-    let trades = sqlx::query_as(
+    let mut connection = api.db.acquire().await?;
+
+    Ok(Json(listed(&mut connection, api.user_id, None).await?))
+}
+
+/// latest first, of every asset or of one
+pub async fn listed(
+    connection: &mut PgConnection,
+    user_id: i64,
+    asset_id: Option<i64>,
+) -> sqlx::Result<Vec<Listed>> {
+    sqlx::query_as(
         "select trade.id as trade_id, asset.id, ticker, name, class::text, product, side, traded_on,
             trim_scale(quantity) as quantity, trim_scale(price) as price,
             trim_scale(fees) as fees
         from trade
         join asset on asset.id = trade.asset_id
         left join fixed_income on fixed_income.asset_id = asset.id
-        where trade.user_id = $1
+        where trade.user_id = $1 and ($2 is null or asset.id = $2)
         order by traded_on desc, trade.id desc",
     )
-    .bind(api.user_id)
-    .fetch_all(&api.db)
-    .await?;
-
-    Ok(Json(trades))
+    .bind(user_id)
+    .bind(asset_id)
+    .fetch_all(connection)
+    .await
 }
 
 pub async fn create(api: Api, Json(trade): Json<Trade>) -> Result<(StatusCode, Json<Created>)> {

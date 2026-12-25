@@ -102,7 +102,7 @@ pub async fn update(
     }
 }
 
-/// latest first, without the ones from before the user held the asset
+/// of the assets in `events`, latest first, without the ones from before the user held the asset
 pub async fn applied(
     connection: &mut PgConnection,
     user_id: i64,
@@ -117,10 +117,11 @@ pub async fn applied(
         join asset on asset.id = asset_id
         left join corporate_event_detail as detail
             on event_id = corporate_event.id and detail.user_id = $1
-        where asset.id in (select asset_id from trade where user_id = $1)
+        where asset.id = any($2)
         order by ex_date desc, ticker",
     )
     .bind(user_id)
+    .bind(events.keys().copied().collect::<Vec<_>>())
     .fetch_all(connection)
     .await?;
 

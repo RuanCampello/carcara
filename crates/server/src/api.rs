@@ -2,6 +2,7 @@ mod account;
 mod assets;
 mod attempts;
 mod corporate_events;
+mod details;
 mod export;
 mod fixed_income;
 mod history;
@@ -131,6 +132,7 @@ pub async fn router(pool: PgPool, open: bool, oauth: Oauth) -> sqlx::Result<Rout
         )
         .route("/api/maturities", get(maturities::list))
         .route("/api/positions", get(positions::list))
+        .route("/api/positions/{asset_id}", get(details::show))
         .route("/api/history", get(history::list))
         .route("/api/history/contributions", get(history::contributions))
         .route("/api/income", get(income::list))
@@ -367,6 +369,64 @@ mod tests {
                 },
             ])
         );
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn tells_the_past_of_a_position_in_the_units_of_today(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let itsa4 = asset(&pool, "ITSA4", "ITAUSA").await;
+        let wege3 = asset(&pool, "WEGE3", "WEG").await;
+        sqlx::query(
+            "insert into quote values ($1, current_date - 500, 60), ($1, current_date - 90, 30),
+                ($1, current_date - 60, 15), ($1, current_date - 30, 12)",
+        )
+        .bind(itsa4)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
+            values ($1, 'split', current_date - 60, 2, 1), ($1, 'bonus', current_date - 30, 5, 4)",
+        )
+        .bind(itsa4)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into payout (asset_id, kind, record_date, per_unit)
+            values ($1, 'dividend', current_date - 400, 9), ($1, 'jcp', current_date - 80, 0.5),
+                ($1, 'dividend', current_date - 10, 0.3)",
+        )
+        .bind(itsa4)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for id in [itsa4, wege3] {
+            let bought = json!({ "asset_id": id, "side": "buy", "traded_on": "2020-01-02",
+                "quantity": "10", "price": "30" });
+            trade(&router, bought).await;
+        }
+
+        let details = fetch(&router, &format!("/api/positions/{itsa4}")).await;
+        let cents = |value: &Value| (value.as_f64().unwrap() * 100.0).round() / 100.0;
+        let closes = details["closes"].as_array().unwrap().iter();
+        assert_eq!(closes.map(|close| cents(&close["price"])).collect::<Vec<_>>(), [12.0; 3]);
+        assert_eq!(cents(&details["paid_per_unit"]), 0.5);
+        // the jcp of 0.2 in the units of today, over a price of 12
+        assert_eq!(cents(&details["closes"][2]["growth"]), 1.02);
+        assert_eq!(cents(&details["closes"][2]["cdi"]), 1.0);
+        assert_eq!(details["trades"].as_array().unwrap().len(), 1);
+        assert_eq!(details["events"].as_array().unwrap().len(), 2);
+        assert_eq!(details["income"].as_array().unwrap().len(), 3);
+        assert_eq!(details["term"], Value::Null);
+
+        send_json(&router, Method::POST, "/api/fixed-income", new_cdb()).await;
+        let cdb = fetch(&router, "/api/fixed-income").await[0].clone();
+        let id = &cdb["asset"]["id"];
+        let details = fetch(&router, &format!("/api/positions/{id}")).await;
+        assert_eq!(details["term"]["matures_on"], cdb["matures_on"]);
+
+        assert_eq!(fetch(&router, "/api/positions/0").await["trades"], json!([]));
     }
 
     #[sqlx::test(migrations = "../../migrations")]

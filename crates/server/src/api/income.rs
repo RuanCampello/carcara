@@ -59,13 +59,12 @@ pub async fn list(api: Api) -> Result<Json<Vec<Income>>> {
     let mut connection = api.db.acquire().await?;
     let events = trades::events(&mut connection, api.user_id, None).await?;
 
-    Ok(Json(received(&mut connection, api.user_id, &events).await?))
+    Ok(Json(received(&mut connection, &events).await?))
 }
 
-/// latest payment first, with those still without a day on top
+/// of the assets in `events`, latest payment first, with those still without a day on top
 pub async fn received(
     connection: &mut PgConnection,
-    user_id: i64,
     events: &BTreeMap<i64, Vec<Event>>,
 ) -> Result<Vec<Income>> {
     let payouts: Vec<Payout> = sqlx::query_as(
@@ -74,10 +73,10 @@ pub async fn received(
         from payout
         join asset on asset.id = payout.asset_id
         left join fixed_income on fixed_income.asset_id = asset.id
-        where asset.id in (select asset_id from trade where user_id = $1)
+        where asset.id = any($1)
         order by pay_date desc nulls first, record_date desc, ticker, kind, per_unit",
     )
-    .bind(user_id)
+    .bind(events.keys().copied().collect::<Vec<_>>())
     .fetch_all(connection)
     .await?;
 

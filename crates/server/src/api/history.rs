@@ -170,7 +170,7 @@ impl Ledger {
         };
 
         let events = trades::events(connection, user_id, None).await?;
-        let received = income::received(connection, user_id, &events).await?;
+        let received = income::received(connection, &events).await?;
         let applied = corporate_events::applied(connection, user_id, &events).await?;
         let matured = maturities::received(connection, &events).await?;
         let asset_ids: Vec<_> = events.keys().copied().collect();
