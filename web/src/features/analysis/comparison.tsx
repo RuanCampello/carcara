@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Snapshot } from "@/features/dashboard/api";
 import { startOf } from "@/features/dashboard/returns";
-import { formatChange, formatFactor, formatShare } from "@/lib/format";
+import { formatExactChange, formatFactor, formatShare } from "@/lib/format";
 import { riskOf, type Curve } from "./risk";
 
 const spans = { "1 mês": 1, "6 meses": 6, "1 ano": 12 };
@@ -20,9 +20,9 @@ export function Scoreboard({ history, curves }: { history: Snapshot[]; curves: C
           curve,
           cells: [
             ...starts.map((start) =>
-              start === -1 ? null : formatChange(latest / curve.growth[start] - 1),
+              start === -1 ? null : formatExactChange(latest / curve.growth[start] - 1),
             ),
-            formatChange(latest - 1),
+            formatExactChange(latest - 1),
           ],
         };
       })}

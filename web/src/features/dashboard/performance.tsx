@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChartDot, ChartTooltip, Gridlines, TooltipRow } from "@/components/chart";
 import { Choices } from "@/components/fields";
-import { formatChange, formatDate, formatWholeShare, months } from "@/lib/format";
+import { formatExactChange, formatDate, formatWholeShare, months } from "@/lib/format";
 import { nearestPoint } from "@/lib/pointer";
 import { depthOn, ticksFor } from "@/lib/ticks";
 import type { Benchmark, Snapshot } from "./api";
@@ -116,7 +116,7 @@ export function Performance({
             key={span}
             role="img"
             aria-label={shown
-              .map((series) => `${lines[series].label} ${formatChange(latest[series])}`)
+              .map((series) => `${lines[series].label} ${formatExactChange(latest[series])}`)
               .join(", ")}
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
@@ -161,7 +161,7 @@ export function Performance({
                     colour={lines[series].fill}
                     label={lines[series].label}
                   >
-                    {formatChange(pointed[series])}
+                    {formatExactChange(pointed[series])}
                   </TooltipRow>
                 ))}
               </ChartTooltip>
@@ -181,7 +181,7 @@ export function Performance({
           {shown.map((series) => (
             <div key={series} className={`border-l-2 pl-2 ${lines[series].border}`}>
               <dt>{lines[series].label}</dt>
-              <dd className="text-body font-bold text-primary">{formatChange(latest[series])}</dd>
+              <dd className="text-body font-bold text-primary">{formatExactChange(latest[series])}</dd>
             </div>
           ))}
         </dl>

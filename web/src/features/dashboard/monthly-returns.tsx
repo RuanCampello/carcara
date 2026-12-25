@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { ChartTooltip, Gridlines, TooltipRow } from "@/components/chart";
-import { formatChange, formatWholeShare, monthNames } from "@/lib/format";
+import { ChartDot, ChartTooltip, Gridlines, TooltipRow } from "@/components/chart";
+import { formatExactChange, formatWholeShare, monthNames } from "@/lib/format";
 import { appearsAfter } from "@/lib/sliding-rows";
+import { smoothLine } from "@/lib/smooth-line";
 import { depthOn, ticksFor } from "@/lib/ticks";
 import type { Snapshot } from "./api";
 import { monthOf, periodsBy, type Period } from "./returns";
@@ -20,7 +21,7 @@ export function MonthlyReturns({ history }: { history: Snapshot[] }) {
   const span = ticks[ticks.length - 1] - ticks[0];
   const width = 100 / shown.length;
   const middle = (index: number) => (index + 0.5) * width;
-  const cdiLine = shown.map(({ cdi }, index) => `${middle(index)},${y(cdi)}`).join(" ");
+  const cdiLine = smoothLine(shown.map(({ cdi }, index) => ({ x: middle(index), y: y(cdi) })));
 
   return (
     <section className="flex flex-col gap-6 rounded-10 border border-default bg-card p-5">
@@ -48,7 +49,7 @@ export function MonthlyReturns({ history }: { history: Snapshot[] }) {
               className="group/month relative min-w-0 flex-1"
             >
               <span className="sr-only">
-                {monthName(last.on)}: {formatChange(change)}, CDI {formatChange(cdi)}
+                {monthName(last.on)}: {formatExactChange(change)}, CDI {formatExactChange(cdi)}
               </span>
               <div
                 data-negative={change < 0 || undefined}
@@ -65,49 +66,40 @@ export function MonthlyReturns({ history }: { history: Snapshot[] }) {
             </li>
           ))}
         </ol>
-        <div
+        <svg
           aria-hidden
-          className="pointer-events-none absolute inset-0 motion-safe:animate-draw motion-safe:[animation-delay:300ms]"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 size-full overflow-visible motion-safe:animate-draw motion-safe:[animation-delay:300ms]"
         >
-          <svg
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            className="absolute inset-0 size-full overflow-visible"
-          >
-            {["stroke-(--bg-card) stroke-6", "stroke-series-cdi stroke-2"].map((stroke) => (
-              <polyline
-                key={stroke}
-                points={cdiLine}
-                vectorEffect="non-scaling-stroke"
-                className={`fill-none [stroke-linejoin:round] ${stroke}`}
-              />
-            ))}
-          </svg>
-          {shown.map(({ last, cdi }, index) => (
-            <span
-              key={last.on}
-              data-hovered={hovered === index || undefined}
-              style={{ left: `${middle(index)}%`, top: `${y(cdi)}%` }}
-              className="absolute size-1.25 -translate-1/2 rounded-full bg-series-cdi transition-[scale] data-hovered:scale-200"
+          {["stroke-(--bg-card) stroke-8", "stroke-series-cdi stroke-2"].map((stroke) => (
+            <path
+              key={stroke}
+              d={cdiLine}
+              vectorEffect="non-scaling-stroke"
+              className={`fill-none [stroke-linecap:round] ${stroke}`}
             />
           ))}
-        </div>
+        </svg>
         {hovered !== null && (
-          <ChartTooltip
-            title={monthName(shown[hovered].last.on)}
-            start={hovered * width}
-            end={(hovered + 1) * width}
-          >
-            <TooltipRow
-              colour={shown[hovered].change < 0 ? "bg-hatched" : "bg-accent"}
-              label="Carteira"
+          <>
+            <ChartDot left={middle(hovered)} top={y(shown[hovered].cdi)} colour="bg-series-cdi" />
+            <ChartTooltip
+              title={monthName(shown[hovered].last.on)}
+              start={hovered * width}
+              end={(hovered + 1) * width}
             >
-              {formatChange(shown[hovered].change)}
-            </TooltipRow>
-            <TooltipRow colour="bg-series-cdi" label="CDI">
-              {formatChange(shown[hovered].cdi)}
-            </TooltipRow>
-          </ChartTooltip>
+              <TooltipRow
+                colour={shown[hovered].change < 0 ? "bg-hatched" : "bg-accent"}
+                label="Carteira"
+              >
+                {formatExactChange(shown[hovered].change)}
+              </TooltipRow>
+              <TooltipRow colour="bg-series-cdi" label="CDI">
+                {formatExactChange(shown[hovered].cdi)}
+              </TooltipRow>
+            </ChartTooltip>
+          </>
         )}
       </div>
     </section>

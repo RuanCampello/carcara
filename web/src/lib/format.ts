@@ -28,7 +28,12 @@ const change = new Intl.NumberFormat("pt-BR", {
   maximumFractionDigits: 1,
   signDisplay: "exceptZero",
 });
-
+const exactChange = new Intl.NumberFormat("pt-BR", {
+  style: "percent",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  signDisplay: "exceptZero",
+});
 const factor = new Intl.NumberFormat("pt-BR", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -45,6 +50,8 @@ export const formatDecimal = decimal.format;
 export const formatShare = share.format;
 export const formatWholeShare = wholeShare.format;
 export const formatChange = change.format;
+/** for returns that are compared with each other, which often differ by little */
+export const formatExactChange = exactChange.format;
 export const formatFactor = factor.format;
 /** without cents or the symbol, for the labels of a chart */
 export const formatWholeReais = wholeReais.format;
