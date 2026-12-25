@@ -5,11 +5,12 @@ import {
   WalletIcon,
   type Icon,
 } from "@phosphor-icons/react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Drawer } from "@/components/drawer";
 import { Money } from "@/components/money";
 import { Skeleton } from "@/components/skeleton";
 import { Tabs } from "@/components/tabs";
+import { Tooltip } from "@/components/tooltip";
 import { internalReturn } from "@/features/dashboard/returns";
 import { sharpeOf, volatilityOf } from "@/features/analysis/risk";
 import { kindLabels, sumNet, toPayment } from "@/features/income/income";
@@ -407,13 +408,20 @@ function Tile({
   hint?: string;
   children: ReactNode;
 }) {
+  const id = useId();
+
   return (
-    <div title={hint} className="min-w-0 rounded-6 border border-default bg-raised/40 p-3">
+    <div
+      tabIndex={hint ? 0 : undefined}
+      aria-describedby={hint && id}
+      className="group/tip relative min-w-0 rounded-6 border border-default bg-raised/40 p-3"
+    >
       <dt className="flex items-center gap-1.5 text-caption text-secondary">
         <Icon size={16} />
         {label}
       </dt>
       <dd className="truncate pt-1 text-section">{children}</dd>
+      {hint && <Tooltip id={id}>{hint}</Tooltip>}
     </div>
   );
 }
