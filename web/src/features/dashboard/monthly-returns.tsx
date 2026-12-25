@@ -13,17 +13,25 @@ export function MonthlyReturns({ history }: { history: Snapshot[] }) {
 
   const shown = periodsBy(history, monthOf).slice(-MONTHS);
   const changes = shown.map(({ change }) => change);
-  const ticks = ticksFor(Math.min(...changes, 0), Math.max(...changes, 0), 0.01);
-  const zero = depthOn(ticks)(0);
+  const values = [...changes, ...shown.map(({ cdi }) => cdi), 0];
+  const ticks = ticksFor(Math.min(...values), Math.max(...values), 0.01);
+  const y = depthOn(ticks);
+  const zero = y(0);
   const span = ticks[ticks.length - 1] - ticks[0];
   const width = 100 / shown.length;
+  const middle = (index: number) => (index + 0.5) * width;
+  const cdiLine = shown.map(({ cdi }, index) => `${middle(index)},${y(cdi)}`).join(" ");
 
   return (
     <section className="flex flex-col gap-6 rounded-10 border border-default bg-card p-5">
-      <header className="flex items-center justify-between">
-        <h2 className="text-section">Retorno mês a mês</h2>
-        <p className="text-caption text-secondary">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-caption text-secondary">
+        <h2 className="text-section text-primary">Retorno mês a mês</h2>
+        <p className="ml-auto">
           {changes.filter((change) => change > 0).length} de {shown.length} meses positivos
+        </p>
+        <p className="flex items-center gap-2">
+          <span className="h-0.75 w-3 rounded-3 bg-series-cdi" />
+          CDI
         </p>
       </header>
       <div className="relative mb-6 ml-11 h-60">
@@ -32,7 +40,7 @@ export function MonthlyReturns({ history }: { history: Snapshot[] }) {
           onPointerLeave={() => setHovered(null)}
           className="relative flex h-full text-micro font-normal"
         >
-          {shown.map(({ last, change }, index) => (
+          {shown.map(({ last, change, cdi }, index) => (
             <li
               key={last.on}
               data-dimmed={(hovered !== null && hovered !== index) || undefined}
@@ -40,7 +48,7 @@ export function MonthlyReturns({ history }: { history: Snapshot[] }) {
               className="group/month relative min-w-0 flex-1"
             >
               <span className="sr-only">
-                {monthName(last.on)}: {formatChange(change)}
+                {monthName(last.on)}: {formatChange(change)}, CDI {formatChange(cdi)}
               </span>
               <div
                 data-negative={change < 0 || undefined}
@@ -57,6 +65,33 @@ export function MonthlyReturns({ history }: { history: Snapshot[] }) {
             </li>
           ))}
         </ol>
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 motion-safe:animate-draw motion-safe:[animation-delay:300ms]"
+        >
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="absolute inset-0 size-full overflow-visible"
+          >
+            {["stroke-(--bg-card) stroke-6", "stroke-series-cdi stroke-2"].map((stroke) => (
+              <polyline
+                key={stroke}
+                points={cdiLine}
+                vectorEffect="non-scaling-stroke"
+                className={`fill-none [stroke-linejoin:round] ${stroke}`}
+              />
+            ))}
+          </svg>
+          {shown.map(({ last, cdi }, index) => (
+            <span
+              key={last.on}
+              data-hovered={hovered === index || undefined}
+              style={{ left: `${middle(index)}%`, top: `${y(cdi)}%` }}
+              className="absolute size-1.25 -translate-1/2 rounded-full bg-series-cdi transition-[scale] data-hovered:scale-200"
+            />
+          ))}
+        </div>
         {hovered !== null && (
           <ChartTooltip
             title={monthName(shown[hovered].last.on)}
