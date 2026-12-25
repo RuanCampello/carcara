@@ -24,6 +24,8 @@ html:has(dialog:modal) {
 }
 
 html {
+  /* the bounce past either end of the page would drag the sidebar along */
+  overscroll-behavior-y: none;
   scrollbar-gutter: stable;
   background-color: var(--bg-app);
   transition: background-color 200ms;
