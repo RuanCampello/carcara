@@ -82,16 +82,17 @@ function Connections({ account, offered }: { account: Account; offered: Provider
               <Icon size={20} weight="bold" />
               <span className="flex-1 font-semibold">{name}</span>
               {linked ? (
-                <button
-                  type="button"
-                  disabled={busy || isLastWayIn}
-                  aria-busy={busy}
-                  title={isLastWayIn ? "Crie uma senha antes" : undefined}
-                  onClick={() => submit(() => unlink(provider))}
-                  className="cursor-pointer text-secondary transition-colors enabled:hover:text-primary disabled:cursor-default disabled:opacity-40"
-                >
-                  Desconectar
-                </button>
+                <span data-tip={isLastWayIn ? "Crie uma senha antes" : undefined}>
+                  <button
+                    type="button"
+                    disabled={busy || isLastWayIn}
+                    aria-busy={busy}
+                    onClick={() => submit(() => unlink(provider))}
+                    className="cursor-pointer text-secondary transition-colors enabled:hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    Desconectar
+                  </button>
+                </span>
               ) : (
                 <a href={`/api/oauth/${provider}`} className="text-accent hover:underline">
                   Conectar

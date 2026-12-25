@@ -122,7 +122,7 @@ function MaturityRow({ maturity, order }: { maturity: Maturity; order: number })
     <tr style={appearsAfter(order)} className={rowClassName}>
       <td className="pl-5 text-left text-secondary">{formatDate(on)}</td>
       <KindCell kind="maturity">Vencimento</KindCell>
-      <th title={asset.name} className="truncate text-left font-medium">
+      <th data-tip={asset.name} className="truncate text-left font-medium">
         {asset.name}
       </th>
       <td className="text-secondary">
@@ -156,7 +156,7 @@ function CorporateEventRow({
     <tr style={appearsAfter(order)} className={rowClassName}>
       <td className="pl-5 text-left text-secondary">{formatDate(ex_date)}</td>
       <KindCell kind={kind}>{eventLabels[kind]}</KindCell>
-      <th title={asset.name} className="truncate text-left font-medium">
+      <th data-tip={asset.name} className="truncate text-left font-medium">
         {asset.ticker}
       </th>
       <td className="text-secondary">
@@ -210,7 +210,7 @@ function TradeRow({
     <tr style={appearsAfter(order)} className={rowClassName}>
       <td className="pl-5 text-left text-secondary">{date}</td>
       <KindCell kind={side}>{type}</KindCell>
-      <th title={asset.name} className="truncate text-left font-medium">
+      <th data-tip={asset.name} className="truncate text-left font-medium">
         {name}
       </th>
       <td className="text-secondary">

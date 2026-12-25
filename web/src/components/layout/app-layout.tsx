@@ -11,6 +11,7 @@ import {
 import { Header } from "@/components/layout/header";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Notice, RetryButton } from "@/components/page";
+import { Tooltip } from "@/components/tooltip";
 import { fetchSession } from "@/features/account/api";
 import { isKept } from "@/lib/kept-loads";
 import { ScreenSkeleton } from "./screen-skeleton";
@@ -44,6 +45,7 @@ export function AppLayout({ actions }: { actions: ReactNode }) {
           {waits ? <ScreenSkeleton path={next} /> : <Outlet />}
         </main>
       </div>
+      <Tooltip />
     </div>
   );
 }

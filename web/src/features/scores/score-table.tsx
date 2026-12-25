@@ -36,7 +36,7 @@ export function ScoreTable({
             <tr className="h-9 *:border-b *:border-default">
               <th className="pr-4 text-left font-normal">Ativo</th>
               {criteria.map(({ id, label }, index) => (
-                <th key={id} title={label} className="w-8 font-normal">
+                <th key={id} data-tip={label} className="w-8 font-normal">
                   {index + 1}
                 </th>
               ))}
@@ -51,7 +51,7 @@ export function ScoreTable({
                 style={appearsAfter(index)}
                 className="h-10 not-last:*:border-b *:border-default motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
               >
-                <th title={position.name} className="max-w-52 truncate pr-4 text-left font-semibold">
+                <th data-tip={position.name} className="max-w-52 truncate pr-4 text-left font-semibold">
                   {position.label}
                 </th>
                 {criteria.map(({ id, label }) => {
@@ -63,7 +63,7 @@ export function ScoreTable({
                         role="checkbox"
                         aria-checked={checked}
                         aria-label={`${position.label}: ${label}`}
-                        title={label}
+                        data-tip={label}
                         onClick={() => onAnswer(id, position.id, !checked)}
                         onPointerEnter={() => onPoint(id)}
                         className="flex size-7 cursor-pointer items-center justify-center rounded-6 border border-strong transition-colors duration-150 hover:border-accent aria-checked:border-transparent aria-checked:bg-accent-45 aria-checked:hover:bg-accent-70 not-aria-checked:before:size-0.5 not-aria-checked:before:bg-(--text-secondary)"

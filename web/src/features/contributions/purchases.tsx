@@ -269,7 +269,7 @@ function PurchaseRow({
         <span className="flex items-center gap-3">
           <span className={`size-3 shrink-0 rounded-3 ${subclass.colour}`} />
           <span className="flex min-w-0 flex-col">
-            <span title={position.name} className="truncate font-semibold">
+            <span data-tip={position.name} className="truncate font-semibold">
               {position.label}
             </span>
             <span className="text-caption text-secondary">{kinds[subclass.class]}</span>

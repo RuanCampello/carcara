@@ -183,7 +183,6 @@ function PositionRow({
     >
       <span
         role="rowheader"
-        title={position.name}
         data-wide={position.quantity === null || undefined}
         className="truncate pl-15 text-left data-wide:col-span-4"
       >
@@ -193,7 +192,9 @@ function PositionRow({
           onClick={() => onDetail(position.id)}
           className="cursor-pointer after:absolute after:inset-0"
         >
-          {position.label}
+          <span data-tip={position.name} className="relative z-1">
+            {position.label}
+          </span>
         </button>
       </span>
       {position.quantity !== null && (

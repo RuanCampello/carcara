@@ -18,7 +18,7 @@ export function Contributions({ contributions }: { contributions: Contribution[]
               key={asset.id}
               className="flex h-8 shrink-0 items-center gap-3 rounded-6 px-2 transition-colors hover:bg-raised"
             >
-              <span className="w-32 shrink-0 truncate" title={asset.name}>
+              <span className="w-32 shrink-0 truncate" data-tip={asset.name}>
                 {asset.ticker ?? asset.name}
               </span>
               <span className="relative h-4 flex-1">

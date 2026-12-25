@@ -44,7 +44,7 @@ export function CriteriaList({
                 <span className="w-4.5 text-right text-caption text-secondary tabular-nums">
                   {index + 1}
                 </span>
-                <span className="min-w-0 flex-1 truncate" title={criterion.label}>
+                <span className="min-w-0 flex-1 truncate" data-tip={criterion.label}>
                   {criterion.label}
                 </span>
                 <span className="text-caption text-secondary">peso {criterion.weight}</span>
