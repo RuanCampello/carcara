@@ -179,7 +179,7 @@ export function Performance({
         </div>
         <dl className="-ml-13 flex shrink-0 flex-wrap gap-6 sm:ml-0 sm:w-24 sm:flex-col sm:justify-center">
           {shown.map((series) => (
-            <div key={series} className={`border-l pl-2 ${lines[series].border}`}>
+            <div key={series} className={`border-l-2 pl-2 ${lines[series].border}`}>
               <dt>{lines[series].label}</dt>
               <dd className="text-body font-bold text-primary">{formatChange(latest[series])}</dd>
             </div>
