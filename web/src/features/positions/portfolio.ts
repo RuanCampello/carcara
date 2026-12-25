@@ -20,6 +20,8 @@ export type Position = Summary & {
   quantity: number | null;
   averagePrice: number | null;
   lastPrice: number | null;
+  pricedOn: string | null;
+  cost: number;
   score: Score | null;
   /** the share it should have, by its score within its class, or null without targets */
   ideal: number | null;
@@ -114,6 +116,8 @@ export function buildPortfolio(
     id: holding.asset.id,
     name: holding.asset.name,
     hasPrice: holding.value !== null,
+    pricedOn: holding.last_close?.on ?? null,
+    cost: Number(holding.cost),
     score,
     ideal,
     ...(hasUnits(holding.asset)
@@ -163,6 +167,17 @@ export function buildPortfolio(
       .filter(({ subclasses }) => subclasses.length > 0)
       .sort(byValue),
   };
+}
+
+/** null once it was sold */
+export function findPosition({ categories }: Portfolio, id: number | null) {
+  for (const category of categories) {
+    for (const subclass of category.subclasses) {
+      const position = subclass.positions.find((position) => position.id === id);
+      if (position) return { position, subclass, category };
+    }
+  }
+  return null;
 }
 
 function sum(holdings: Holding[], amount: (holding: Holding) => string | null) {

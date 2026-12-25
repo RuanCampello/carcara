@@ -1,3 +1,7 @@
+import type { Snapshot } from "@/features/dashboard/api";
+import type { Income } from "@/features/income/api";
+import type { CorporateEvent, Trade } from "@/features/transactions/api";
+
 export type AssetClass =
   | "stock"
   | "etf"
@@ -39,5 +43,35 @@ export type Holding = {
 export async function fetchHoldings(signal: AbortSignal): Promise<Holding[]> {
   const response = await fetch("/api/positions", { signal });
   if (!response.ok) throw new Error(`GET /api/positions answered ${response.status}`);
+  return response.json();
+}
+
+/** a close in the units of today, as if every split and bonus since then had already happened */
+export type Close = {
+  on: string;
+  price: number;
+  /** what one real put in it on the first day became, along with what it paid */
+  growth: number;
+  /** and what it became at the CDI */
+  cdi: number;
+};
+
+export type PositionDetails = {
+  trades: Trade[];
+  events: CorporateEvent[];
+  income: Income[];
+  /** on each business day since the first trade */
+  history: Pick<Snapshot, "on" | "value" | "flow" | "growth">[];
+  /** of the last 12 months */
+  closes: Close[];
+  /** what a unit paid in the last 12 months, held then or not, before taxes */
+  paid_per_unit: number;
+  /** only of fixed income, where the days are null when it only pays at maturity or are unknown */
+  term: { matures_on: string; liquidity_days: number | null } | null;
+};
+
+export async function fetchDetails(assetId: number, signal: AbortSignal): Promise<PositionDetails> {
+  const response = await fetch(`/api/positions/${assetId}`, { signal });
+  if (!response.ok) throw new Error(`GET /api/positions/${assetId} answered ${response.status}`);
   return response.json();
 }

@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { useLoaderData, type LoaderFunctionArgs } from "react-router";
 import { Notice, RetryButton, Title } from "@/components/page";
 import { AllocationLayers } from "@/features/positions/allocation-layers";
 import { fetchHoldings } from "@/features/positions/api";
 import { exampleHoldings } from "@/features/positions/example";
-import { buildPortfolio } from "@/features/positions/portfolio";
+import { buildPortfolio, findPosition } from "@/features/positions/portfolio";
+import { PositionDrawer } from "@/features/positions/position-drawer";
 import { PositionsTable } from "@/features/positions/positions-table";
 import { useLiveHoldings } from "@/features/positions/use-live-holdings";
 import { fetchScores } from "@/features/scores/api";
@@ -25,6 +27,9 @@ export function Component() {
   const showExample = import.meta.env.DEV && holdings.length === 0;
   const portfolio = buildPortfolio(showExample ? exampleHoldings() : holdings, targets, scores);
 
+  const [detailed, setDetailed] = useState<number | null>(null);
+  const [open, setOpen] = useState(false);
+
   return (
     <>
       <div className="flex items-center justify-between">
@@ -36,7 +41,20 @@ export function Component() {
       ) : (
         <>
           {portfolio.value > 0 && <AllocationLayers portfolio={portfolio} />}
-          <PositionsTable portfolio={portfolio} />
+          <PositionsTable
+            portfolio={portfolio}
+            onDetail={(id) => {
+              setDetailed(id);
+              setOpen(true);
+            }}
+          />
+          <PositionDrawer
+            detailed={findPosition(portfolio, detailed)}
+            holdings={loaded}
+            scores={scores}
+            open={open}
+            onClose={() => setOpen(false)}
+          />
         </>
       )}
     </>

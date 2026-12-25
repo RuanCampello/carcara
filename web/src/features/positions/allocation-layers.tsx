@@ -30,7 +30,7 @@ export function AllocationLayers({ portfolio }: { portfolio: Portfolio }) {
           <Column key={category.label} slice={category}>
             <Block
               {...blockProps(category, [category.label])}
-              className={`h-9.5 pl-1 text-caption/9.5 font-semibold @min-[64px]:pl-2 ${category.colour}`}
+              className={`h-8 pl-1 text-caption/8 font-semibold @min-[64px]:pl-2 ${category.colour}`}
             >
               {category.shortLabel}
               <span className="hidden @min-[80px]:inline">
@@ -42,7 +42,7 @@ export function AllocationLayers({ portfolio }: { portfolio: Portfolio }) {
                 <Column key={subclass.class} slice={subclass}>
                   <Block
                     {...blockProps(subclass, [category.label, subclass.class])}
-                    className={`h-12.5 py-1.75 pl-1 text-micro @min-[64px]:pl-1.5 ${subclass.colour}`}
+                    className={`h-11 py-1.75 pl-1 text-micro @min-[64px]:pl-1.5 ${subclass.colour}`}
                   >
                     <p className="truncate">{subclass.shortLabel}</p>
                     <p>{formatWholeShare(subclass.share)}</p>

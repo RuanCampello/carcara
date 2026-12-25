@@ -1,4 +1,11 @@
-import type { AssetClass, Holding, Product } from "@/features/positions/api";
+import type {
+  AssetClass,
+  Close,
+  Holding,
+  PositionDetails,
+  Product,
+} from "@/features/positions/api";
+import type { Trade } from "@/features/transactions/api";
 
 const assets: [label: string, assetClass: AssetClass, quantity: number | Product, value: number, change: number][] = [
   ["ITSA4", "stock", 1000, 10890, 0.437],
@@ -26,7 +33,9 @@ const assets: [label: string, assetClass: AssetClass, quantity: number | Product
 
 /** the portfolio from the Figma file, shown only in development while there are no trades */
 export function exampleHoldings(): Holding[] {
-  return assets.map(([label, assetClass, held, value, change], id) => {
+  return assets.map(([label, assetClass, held, value, change], index) => {
+    // no real asset has it, so the server knows nothing about them
+    const id = -1 - index;
     const [quantity, product] = typeof held === "number" ? [held, null] : [1, held];
     const cost = value / (1 + change);
     return {
@@ -39,4 +48,88 @@ export function exampleHoldings(): Holding[] {
       gain: String(value - cost),
     };
   });
+}
+
+const LAST_CLOSE = Date.UTC(2026, 11, 21);
+const DAY = 86_400_000;
+
+/** made up prices, purchases and dividends that end where the example holding is */
+export function exampleDetails(id: number): PositionDetails {
+  const { asset, quantity, cost, value } = exampleHoldings()[-1 - id];
+  const held = Number(quantity);
+  const bought = Number(cost) / held;
+  const units = asset.product === null;
+  const closes = units ? exampleCloses(id, bought, Number(value) / held) : [];
+
+  const trade = (order: number, traded_on: string, part: number, price: number): Trade => ({
+    id: order,
+    asset,
+    side: "buy",
+    traded_on,
+    quantity: String(units ? Number((held * part).toFixed(4)) : 1),
+    price: price.toFixed(2),
+    fees: "0",
+  });
+  const day = (on: string, value: number, flow: number, growth: number) => ({ on, value, flow, growth });
+  const heldOn = (index: number) => held * (index < 60 ? 0.5 : index < 170 ? 0.8 : 1);
+  const pays = asset.class === "stock" || asset.class === "fii";
+
+  return {
+    trades: units
+      ? [
+          trade(3, closes[170].on, 0.2, closes[170].price),
+          trade(2, closes[60].on, 0.3, closes[60].price),
+          trade(1, "2025-03-10", 0.5, bought),
+        ]
+      : [trade(1, "2025-03-10", 1, Number(cost))],
+    events: [],
+    income: pays
+      ? [200, 130, 50].map((index) => {
+          const gross = held * bought * 0.02;
+          return {
+            asset,
+            kind: asset.class === "fii" ? "fii_income" : "dividend",
+            record_date: closes[index].on,
+            pay_date: closes[index + 10].on,
+            settled: true,
+            per_unit: (bought * 0.02).toFixed(4),
+            quantity,
+            gross: gross.toFixed(2),
+            tax: "0",
+          };
+        })
+      : [],
+    history: units
+      ? [
+          day("2025-03-10", 0.5 * Number(cost), 0.5 * Number(cost), 1),
+          ...closes.map(({ on, price, growth }, index) =>
+            day(on, heldOn(index) * price, (heldOn(index) - heldOn(Math.max(index - 1, 0))) * price, growth),
+          ),
+        ]
+      : [
+          day("2025-03-10", Number(cost), Number(cost), 1),
+          day("2026-12-21", Number(value), 0, Number(value) / Number(cost)),
+        ],
+    closes,
+    paid_per_unit: pays ? bought * 0.06 : 0,
+    term: units ? null : { matures_on: "2028-03-10", liquidity_days: null },
+  };
+}
+
+function exampleCloses(seed: number, first: number, last: number): Close[] {
+  const days = Array.from({ length: 365 }, (_, index) => new Date(LAST_CLOSE - (364 - index) * DAY));
+  const open = days.filter((day) => day.getUTCDay() % 6 !== 0);
+  const wave = (index: number) =>
+    Math.sin(index / 9 + seed) * 0.04 + Math.sin(index / 2.3 + seed * 2) * 0.012;
+  const priceAt = (index: number) => {
+    const past = index / (open.length - 1);
+    // flat at both ends, so it starts and stops at the given prices
+    return (first + (last - first) * past) * (1 + wave(index) * Math.sin(past * Math.PI));
+  };
+  return open.map((day, index) => ({
+    on: day.toISOString().slice(0, 10),
+    price: priceAt(index),
+    growth: priceAt(index) / priceAt(0),
+    cdi: 1.0005 ** index,
+  }));
 }

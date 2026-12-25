@@ -12,12 +12,18 @@ const GROWS =
   "motion-safe:animate-grow motion-safe:[animation-delay:var(--delay)] motion-safe:transition-[width] motion-safe:duration-500";
 
 const ROW =
-  "grid grid-cols-[minmax(0,1fr)_100px_116px_116px_140px_172px_64px_64px_88px_112px] items-center border-default";
+  "grid grid-cols-[minmax(0,1fr)_92px_100px_100px_116px_152px_60px_60px_76px_100px] items-center border-default";
 
 const APPEARS =
   "transition-colors motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]";
 
-export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
+export function PositionsTable({
+  portfolio,
+  onDetail,
+}: {
+  portfolio: Portfolio;
+  onDetail: (id: number) => void;
+}) {
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const toggle = (id: string) =>
     setCollapsed((ids) => (ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id]));
@@ -37,9 +43,9 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
       <div
         role="table"
         aria-label="Posições"
-        className="min-w-280 text-right whitespace-nowrap tabular-nums"
+        className="min-w-248 text-right whitespace-nowrap tabular-nums"
       >
-        <div role="row" className={`${ROW} h-11 text-caption text-secondary`}>
+        <div role="row" className={`${ROW} h-9 text-caption text-secondary`}>
           <span role="columnheader" className="pl-5 text-left">
             Ativo
           </span>
@@ -64,7 +70,7 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
               <div
                 role="row"
                 style={appearsAfter(0)}
-                className={`${ROW} ${APPEARS} relative h-13.5 border-t bg-raised hover:bg-track`}
+                className={`${ROW} ${APPEARS} relative h-10 border-t bg-raised hover:bg-track`}
               >
                 <GroupName
                   open={open}
@@ -88,14 +94,14 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
                         <div
                           role="row"
                           style={appearsAfter(1)}
-                          className={`${ROW} ${APPEARS} relative h-11.5 border-t hover:bg-raised/60`}
+                          className={`${ROW} ${APPEARS} relative h-9 border-t hover:bg-raised/60`}
                         >
                           <GroupName
                             open={open}
                             onToggle={() => toggle(subclass.class)}
                             colour={subclass.colour}
                             count={subclass.positions.length}
-                            className="pl-10 font-bold"
+                            className="pl-9 font-semibold"
                           >
                             {subclass.label}
                           </GroupName>
@@ -110,6 +116,7 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
                             scale={largest.position}
                             colour={subclass.colour}
                             order={index + 2}
+                            onDetail={onDetail}
                           />
                         ))}
                       </Collapsible>
@@ -120,7 +127,7 @@ export function PositionsTable({ portfolio }: { portfolio: Portfolio }) {
             </div>
           );
         })}
-        <div role="row" className={`${ROW} h-13 border-t border-strong font-bold`}>
+        <div role="row" className={`${ROW} h-10 border-t border-strong font-semibold`}>
           <span role="rowheader" className="col-span-4 pl-5 text-left">
             Total
           </span>
@@ -160,25 +167,34 @@ function PositionRow({
   scale,
   colour,
   order,
+  onDetail,
 }: {
   position: Position;
   scale: number;
   colour: string;
   order: number;
+  onDetail: (id: number) => void;
 }) {
   return (
     <div
       role="row"
       style={appearsAfter(order)}
-      className={`${ROW} ${APPEARS} h-11 border-t hover:bg-raised/60`}
+      className={`${ROW} ${APPEARS} relative h-9 border-t hover:bg-raised/60`}
     >
       <span
         role="rowheader"
         title={position.name}
         data-wide={position.quantity === null || undefined}
-        className="truncate pl-18 text-left data-wide:col-span-4"
+        className="truncate pl-15 text-left data-wide:col-span-4"
       >
-        {position.label}
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => onDetail(position.id)}
+          className="cursor-pointer after:absolute after:inset-0"
+        >
+          {position.label}
+        </button>
       </span>
       {position.quantity !== null && (
         <>
@@ -228,7 +244,7 @@ function GroupName({
           weight="bold"
           className="transition-transform duration-300 ease-in-out group-aria-[expanded=false]:-rotate-90 motion-reduce:transition-none"
         />
-        <span className={`size-3 rounded-3 ${colour}`} />
+        <span className={`size-2.5 rounded-3 ${colour}`} />
         {children}
         <span className="text-caption font-normal text-secondary">
           {count} {count === 1 ? "ativo" : "ativos"}
@@ -263,11 +279,11 @@ function Figures({
 
   return (
     <>
-      <span role="cell" data-strong={strong || undefined} className="data-strong:font-bold">
+      <span role="cell" data-strong={strong || undefined} className="data-strong:font-semibold">
         <Money>{formatReais(value)}</Money>
       </span>
       <div role="cell" className="pl-3">
-        <div className="relative h-2.5 rounded-3 bg-track">
+        <div className="relative h-2 rounded-3 bg-track">
           <div style={width(share)} className={`h-full rounded-3 ${GROWS} ${colour}`} />
           {ideal !== null && (
             <div style={width(ideal)} className={`absolute -inset-y-1 left-0 min-w-0.5 ${GROWS}`}>
@@ -276,7 +292,7 @@ function Figures({
           )}
         </div>
       </div>
-      <span role="cell" data-strong={strong || undefined} className="data-strong:font-bold">
+      <span role="cell" data-strong={strong || undefined} className="data-strong:font-semibold">
         {formatShare(share)}
       </span>
       <span role="cell" className="text-secondary">{orDash(ideal, formatShare)}</span>
