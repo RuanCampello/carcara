@@ -30,6 +30,15 @@ pub struct Snapshot {
     ifix: Option<f64>,
 }
 
+/// one asset at the end of a day, told like the portfolio
+#[derive(Serialize)]
+pub struct AssetDay {
+    on: NaiveDate,
+    value: f64,
+    flow: f64,
+    growth: f64,
+}
+
 /// how much of what the portfolio returned came from an asset, where 0.05 is 5 points
 #[derive(Serialize)]
 pub struct Contribution {
@@ -58,7 +67,7 @@ struct Ledger {
 /// a snapshot for each business day since the first trade
 pub async fn list(api: Api) -> Result<Json<Vec<Snapshot>>> {
     let mut connection = api.db.acquire().await?;
-    let Some(ledger) = Ledger::load(&mut connection, api.user_id).await? else {
+    let Some(ledger) = Ledger::load(&mut connection, api.user_id, None).await? else {
         return Ok(Json(Vec::new()));
     };
     let days = ledger.whole();
@@ -92,7 +101,7 @@ pub async fn list(api: Api) -> Result<Json<Vec<Snapshot>>> {
 /// largest first
 pub async fn contributions(api: Api) -> Result<Json<Vec<Contribution>>> {
     let mut connection = api.db.acquire().await?;
-    let Some(ledger) = Ledger::load(&mut connection, api.user_id).await? else {
+    let Some(ledger) = Ledger::load(&mut connection, api.user_id, None).await? else {
         return Ok(Json(Vec::new()));
     };
     let days = ledger.whole();
@@ -117,6 +126,32 @@ pub async fn contributions(api: Api) -> Result<Json<Vec<Contribution>>> {
     contributions.sort_by(|a, b| b.points.total_cmp(&a.points));
 
     Ok(Json(contributions))
+}
+
+/// one asset on each business day since its first trade, empty if there was none
+pub async fn of_asset(
+    connection: &mut PgConnection,
+    user_id: i64,
+    asset_id: i64,
+) -> Result<Vec<AssetDay>> {
+    let Some(ledger) = Ledger::load(connection, user_id, Some(asset_id)).await? else {
+        return Ok(Vec::new());
+    };
+    let days = ledger.whole();
+    let growth = history::time_weighted(&days);
+
+    Ok(ledger
+        .dates
+        .into_iter()
+        .zip(days)
+        .zip(growth)
+        .map(|((on, day), growth)| AssetDay {
+            on,
+            value: day.value,
+            flow: day.bought - day.received,
+            growth,
+        })
+        .collect())
 }
 
 /// what one real put in an index on the first day became by each of them
@@ -151,25 +186,30 @@ async fn benchmark(
 }
 
 impl Ledger {
-    /// `None` before the first trade
-    async fn load(connection: &mut PgConnection, user_id: i64) -> Result<Option<Self>> {
+    /// of everything or of a single asset, `None` before the first trade
+    async fn load(
+        connection: &mut PgConnection,
+        user_id: i64,
+        asset_id: Option<i64>,
+    ) -> Result<Option<Self>> {
         let moved: Vec<Moved> = sqlx::query_as(
             "select asset_id, traded_on,
                 coalesce(sum(quantity * price + fees) filter (where side = 'buy'), 0)::float8 as bought,
                 coalesce(sum(quantity * price - fees) filter (where side = 'sell'), 0)::float8 as sold
             from trade
-            where user_id = $1
+            where user_id = $1 and ($2::bigint is null or asset_id = $2)
             group by asset_id, traded_on
             order by traded_on",
         )
         .bind(user_id)
+        .bind(asset_id)
         .fetch_all(&mut *connection)
         .await?;
         let Some(since) = moved.first().map(|moved| moved.traded_on) else {
             return Ok(None);
         };
 
-        let events = trades::events(connection, user_id, None).await?;
+        let events = trades::events(connection, user_id, asset_id).await?;
         let received = income::received(connection, &events).await?;
         let applied = corporate_events::applied(connection, user_id, &events).await?;
         let matured = maturities::received(connection, &events).await?;

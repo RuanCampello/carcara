@@ -2,10 +2,11 @@ use super::{
     Api, Result,
     corporate_events::{self, Applied},
     fixed_income,
+    history::{self, AssetDay},
     income::{self, Income},
     trades::{self, Listed},
 };
-use crate::history;
+use crate::history::today;
 use axum::{Json, extract::Path};
 use carcara_core::accrual::{Indices, Terms, Yield};
 use chrono::{Months, NaiveDate};
@@ -18,6 +19,7 @@ pub struct Details {
     trades: Vec<Listed>,
     events: Vec<Applied>,
     income: Vec<Income>,
+    history: Vec<AssetDay>,
     /// of the last 12 months
     closes: Vec<Close>,
     /// what a unit paid in the last 12 months, held then or not, before taxes
@@ -53,7 +55,7 @@ struct Split {
 pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> {
     let mut connection = api.db.acquire().await?;
     let events = trades::events(&mut connection, api.user_id, Some(asset_id)).await?;
-    let today = history::today();
+    let today = today();
     let since = today - Months::new(12);
 
     let splits: Vec<(NaiveDate, f64)> = sqlx::query_as(
@@ -115,6 +117,7 @@ pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> 
     Ok(Json(Details {
         trades: trades::listed(&mut connection, api.user_id, Some(asset_id)).await?,
         income: income::received(&mut connection, &events).await?,
+        history: history::of_asset(&mut connection, api.user_id, asset_id).await?,
         events: corporate_events::applied(&mut connection, api.user_id, &events).await?,
         paid_per_unit: paid.iter().map(|(_, paid)| paid).sum(),
         closes: grown(&closes, &paid, &indices),

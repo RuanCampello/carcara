@@ -430,6 +430,43 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../../migrations")]
+    async fn tells_the_return_of_a_position_like_the_one_of_a_portfolio(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let itsa4 = asset(&pool, "ITSA4", "ITAUSA").await;
+        let wege3 = asset(&pool, "WEGE3", "WEG").await;
+        sqlx::query(
+            "insert into quote values ($1, '2026-01-05', 10), ($1, '2026-01-06', 12),
+                ($1, '2026-01-07', 9), ($2, '2026-01-07', 50)",
+        )
+        .bind(itsa4)
+        .bind(wege3)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (on, price) in [("2026-01-05", "10"), ("2026-01-06", "12")] {
+            let bought = json!({ "asset_id": itsa4, "side": "buy", "traded_on": on,
+                "quantity": "10", "price": price });
+            trade(&router, bought).await;
+        }
+        let alone = fetch(&router, "/api/history").await;
+        let bought = json!({ "asset_id": wege3, "side": "buy", "traded_on": "2026-01-06",
+            "quantity": "1", "price": "40" });
+        trade(&router, bought).await;
+
+        let details = fetch(&router, &format!("/api/positions/{itsa4}")).await;
+
+        let days = details["history"].as_array().unwrap();
+        assert_eq!(days.len(), 3);
+        for (day, alone) in days.iter().zip(alone.as_array().unwrap()) {
+            for key in ["on", "value", "flow", "growth"] {
+                assert_eq!(day[key], alone[key]);
+            }
+        }
+        // 100 and then 120 became 240, which fell to 180
+        assert!((days[2]["growth"].as_f64().unwrap() - 9.0 / 11.0).abs() < 1e-9);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
     async fn refuses_to_sell_more_than_is_held(pool: PgPool) {
         let router = router(pool.clone()).await.unwrap();
         let petr4 = asset(&pool, "PETR4", "PETROBRAS").await;
