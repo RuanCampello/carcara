@@ -73,7 +73,7 @@ export function CriterionDialog({
               type="button"
               disabled={saving}
               onClick={() => send(() => deleteCriterion(editing.id))}
-              className="h-11 cursor-pointer text-secondary hover:text-primary transition-colors"
+              className="h-9 cursor-pointer text-secondary hover:text-primary transition-colors"
             >
               Apagar critério
             </button>
@@ -81,7 +81,8 @@ export function CriterionDialog({
           <div className="ml-auto">
             <DialogActions
               confirm="Salvar"
-              disabled={saving || label.trim() === ""}
+              disabled={label.trim() === ""}
+              busy={saving}
               onCancel={onClose}
             />
           </div>

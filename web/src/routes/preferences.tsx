@@ -6,7 +6,7 @@ import type { Account, Provider } from "@/features/account/api";
 import { RestoreBackup } from "@/features/preferences/restore";
 
 const outlined =
-  "flex h-11 cursor-pointer items-center gap-2 rounded-6 border border-strong px-4 font-bold transition-colors hover:bg-raised";
+  "flex h-9 cursor-pointer items-center gap-2 rounded-6 border border-strong px-3.5 font-semibold transition-colors hover:bg-raised";
 
 export function Component() {
   const { account, providers } = useRouteLoaderData<{ account: Account; providers: Provider[] }>("app")!;

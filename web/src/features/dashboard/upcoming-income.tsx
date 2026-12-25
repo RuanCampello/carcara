@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { Money } from "@/components/money";
 import { kindLabels, nameOf, type Payment } from "@/features/income/income";
-import { localToday } from "@/features/transactions/fields";
+import { localToday } from "@/lib/day";
 import { formatReais, months } from "@/lib/format";
 
 const SHOWN = 5;
@@ -28,7 +28,7 @@ export function UpcomingIncome({ payments }: { payments: Payment[] }) {
         {upcoming.slice(0, SHOWN).map(({ date, name, what, kinds, net }) => (
           <li
             key={`${date} ${name} ${what}`}
-            className="flex h-14 items-center gap-4 border-t border-default"
+            className="flex h-11 items-center gap-4 border-t border-default"
           >
             <span className="flex w-9 flex-col text-center">
               <span className="font-semibold">{Number(date.slice(-2))}</span>

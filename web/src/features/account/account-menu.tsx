@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router";
 import { signOut, type Account } from "./api";
 
 const item =
-  "flex h-10 w-full cursor-pointer items-center rounded-6 px-2.5 transition-colors hover:bg-track";
+  "flex h-9 w-full cursor-pointer items-center rounded-6 px-2.5 transition-colors hover:bg-track";
 
 export function AccountMenu({ account }: { account: Account }) {
   const navigate = useNavigate();
@@ -13,9 +13,9 @@ export function AccountMenu({ account }: { account: Account }) {
       <button
         type="button"
         popoverTarget="account-menu"
-        className="flex h-11 cursor-pointer items-center gap-2.5 rounded-6 border border-default px-1.5 sm:pr-3.5 transition-colors hover:border-strong"
+        className="flex h-9 cursor-pointer items-center gap-2.5 rounded-6 border border-default px-1.5 sm:pr-3.5 transition-colors hover:border-strong"
       >
-        <span className="flex size-8 items-center justify-center rounded-3 bg-inverse font-bold text-on-accent">
+        <span className="flex size-6 items-center justify-center rounded-3 bg-inverse font-bold text-on-accent">
           {[...account.name][0].toUpperCase()}
         </span>
         <span className="max-w-32 truncate max-sm:hidden">{account.name}</span>

@@ -2,7 +2,7 @@ import { CaretLeftIcon, CaretRightIcon, type Icon } from "@phosphor-icons/react"
 import { useState } from "react";
 import { Choices } from "@/components/fields";
 import { Money } from "@/components/money";
-import { localToday } from "@/features/transactions/fields";
+import { localToday } from "@/lib/day";
 import { formatReais, monthNames } from "@/lib/format";
 import type { IncomeKind } from "./api";
 import { byAssetAndDay, monthKey, nameOf, paidIn, type Payment } from "./income";
@@ -203,7 +203,7 @@ function MoveButton({
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-6 border border-strong transition-colors hover:bg-raised"
+      className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-6 border border-strong transition-colors hover:bg-raised"
     >
       <Icon size={14} weight="bold" />
     </button>

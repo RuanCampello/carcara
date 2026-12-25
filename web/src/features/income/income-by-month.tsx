@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Money } from "@/components/money";
-import { localToday } from "@/features/transactions/fields";
+import { localToday } from "@/lib/day";
 import { formatReais, formatWholeReais, monthNames, months } from "@/lib/format";
 import { appearsAfter } from "@/lib/sliding-rows";
 import type { IncomeKind } from "./api";
@@ -87,7 +87,7 @@ export function IncomeByMonth({
                   key={row.kind}
                   data-dimmed={(kind !== null && kind !== row.kind) || undefined}
                   onPointerEnter={() => setKind(row.kind)}
-                  className="flex h-9 items-center gap-2.5 border-t border-default transition-opacity data-dimmed:opacity-40"
+                  className="flex h-8 items-center gap-2.5 border-t border-default transition-opacity data-dimmed:opacity-40"
                 >
                   <span className={`size-3 rounded-3 ${row.colour}`} />
                   <span className="flex-1 text-secondary">{kindNames[row.kind]}</span>
@@ -97,7 +97,7 @@ export function IncomeByMonth({
               {average !== null && (
                 <li
                   onPointerEnter={() => setKind(null)}
-                  className="flex h-9 items-center gap-2.5 border-t border-default"
+                  className="flex h-8 items-center gap-2.5 border-t border-default"
                 >
                   <span className="w-3 border-t-2 border-primary" />
                   <span className="flex-1 text-secondary">Média mensal</span>

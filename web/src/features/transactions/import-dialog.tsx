@@ -12,7 +12,7 @@ export function ImportTransactions() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="h-11 cursor-pointer rounded-6 border border-strong px-4 font-bold text-primary transition-colors hover:bg-raised"
+        className="h-9 cursor-pointer rounded-6 border border-strong px-3.5 font-semibold text-primary transition-colors hover:bg-raised"
       >
         Importar da B3
       </button>
@@ -85,7 +85,8 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
         <DialogError>{error}</DialogError>
         <DialogActions
           confirm={report?.added ? `Importar ${report.added}` : "Importar"}
-          disabled={!report?.added || busy}
+          disabled={!report?.added}
+          busy={busy}
           onCancel={onClose}
         />
       </DialogForm>

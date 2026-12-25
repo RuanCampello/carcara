@@ -23,7 +23,7 @@ export function IdealAllocation(props: Props) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="h-11 cursor-pointer rounded-6 border border-strong bg-card px-4 font-bold"
+        className="h-9 cursor-pointer rounded-6 border border-strong bg-card px-3.5 font-semibold"
       >
         Alocação ideal
       </button>
@@ -129,7 +129,7 @@ function AllocationDialog({ portfolio, targets, onClose }: Props & { onClose: ()
 
         <DialogError>{error}</DialogError>
 
-        <DialogActions confirm="Salvar" disabled={!savable || saving} onCancel={onClose} />
+        <DialogActions confirm="Salvar" disabled={!savable} busy={saving} onCancel={onClose} />
       </DialogForm>
     </Dialog>
   );
@@ -199,7 +199,7 @@ function ClassRow({
     onChange(formatQuantity(Math.min(Math.max(hundredths + by, 0), WHOLE) / 100));
 
   return (
-    <div className="flex h-13 items-center gap-3">
+    <div className="flex h-11 items-center gap-3">
       <span aria-hidden className={`size-3 shrink-0 rounded-3 ${colour}`} />
       <label htmlFor={input} className="min-w-0 flex-1">
         {label}
@@ -207,7 +207,7 @@ function ClassRow({
       <span id={note} className="text-caption text-secondary tabular-nums">
         {invalid ? "Número inválido" : `hoje ${formatShare(share)}`}
       </span>
-      <span className="flex h-11 items-center rounded-6 border border-strong bg-app focus-within:border-accent">
+      <span className="flex h-9 items-center rounded-6 border border-strong bg-app focus-within:border-accent">
         <StepButton
           label={`Diminuir ${label}`}
           disabled={hundredths <= 0}
@@ -259,7 +259,7 @@ function StepButton({
       aria-label={label}
       aria-disabled={disabled}
       onClick={onClick}
-      className="flex size-11 cursor-pointer items-center justify-center rounded-6 aria-disabled:cursor-default aria-disabled:opacity-30"
+      className="flex size-9 cursor-pointer items-center justify-center rounded-6 aria-disabled:cursor-default aria-disabled:opacity-30"
     >
       {children}
     </button>

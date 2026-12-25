@@ -1,11 +1,13 @@
-import { CaretDownIcon } from "@phosphor-icons/react";
 import { useState } from "react";
+import { DateField } from "@/components/date-field";
 import { DialogError, DialogForm } from "@/components/dialog";
-import { Choices, Field, FieldBox } from "@/components/fields";
+import { Choices, Field, fieldBox } from "@/components/fields";
+import { Select } from "@/components/select";
 import type { Product } from "@/features/positions/api";
+import { localToday } from "@/lib/day";
 import { parseDecimal } from "@/lib/decimal";
 import { createFixedIncome, type NewFixedIncome } from "./api";
-import { DateField, DecimalField, PRICE_LIMIT, SaveFooter, isPastDate, localToday } from "./fields";
+import { DecimalField, PRICE_LIMIT, SaveFooter, TradeDateField, isPastDate } from "./fields";
 import { useSave } from "./use-save";
 
 const yields: Record<NewFixedIncome["yield"], string> = {
@@ -81,13 +83,13 @@ export function FixedIncomeForm({ product, onClose }: { product: Product; onClos
           invalid={parsed.rate === null}
           help={yieldKind === "cdi_percent" ? "% do CDI" : "% ao ano"}
         />
-        <DateField label="Data da aplicação" value={date} onChange={setDate} />
-        <Field
+        <TradeDateField label="Data da aplicação" value={date} onChange={setDate} />
+        <DateField
           label="Vencimento"
-          type="date"
-          required
           value={maturity}
-          onChange={(event) => setMaturity(event.target.value)}
+          first={date || localToday()}
+          last={`${Number(localToday().slice(0, 4)) + 40}-12-31`}
+          onChange={setMaturity}
           help={maturity !== "" && maturity <= date && "Precisa ser depois da aplicação"}
         />
         <DecimalField
@@ -98,23 +100,26 @@ export function FixedIncomeForm({ product, onClose }: { product: Product; onClos
           onChange={setAmount}
           invalid={parsed.amount === null}
         />
-        <FieldBox label="Liquidez">
-          <select
+        <div className="flex flex-col gap-1 text-caption text-secondary">
+          Liquidez
+          <Select
+            label="Liquidez"
+            options={[
+              { value: "maturity", label: "No vencimento" },
+              { value: "daily", label: "Diária" },
+            ]}
             value={daily ? "daily" : "maturity"}
-            onChange={(event) => setDaily(event.target.value === "daily")}
-            className="h-full min-w-0 flex-1 cursor-pointer appearance-none outline-none *:bg-card"
-          >
-            <option value="maturity">No vencimento</option>
-            <option value="daily">Diária</option>
-          </select>
-          <CaretDownIcon size={16} className="pointer-events-none" />
-        </FieldBox>
+            onChange={(liquidity) => setDaily(liquidity === "daily")}
+            className={`${fieldBox} hover:bg-raised`}
+          />
+        </div>
       </div>
       <DialogError>{error}</DialogError>
       <SaveFooter
         label="Valor aplicado"
         total={Number(parsed.amount)}
-        disabled={!fixedIncome || saving}
+        disabled={!fixedIncome}
+        busy={saving}
         onCancel={onClose}
       />
     </DialogForm>

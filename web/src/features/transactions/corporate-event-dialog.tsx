@@ -69,7 +69,7 @@ export function CorporateEventDialog({
           />
         )}
         <DialogError>{error}</DialogError>
-        <DialogActions confirm="Salvar" disabled={!isValid || saving} onCancel={onClose} />
+        <DialogActions confirm="Salvar" disabled={!isValid} busy={saving} onCancel={onClose} />
       </DialogForm>
     </Dialog>
   );

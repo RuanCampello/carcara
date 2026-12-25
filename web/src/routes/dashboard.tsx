@@ -18,7 +18,7 @@ import { buildPortfolio } from "@/features/positions/portfolio";
 import { useLiveHoldings } from "@/features/positions/use-live-holdings";
 import { fetchScores } from "@/features/scores/api";
 import { fetchTargets } from "@/features/targets/api";
-import { localToday } from "@/features/transactions/fields";
+import { localToday } from "@/lib/day";
 import { formatChange, formatReais, monthNames } from "@/lib/format";
 
 export async function loader({ request: { signal } }: LoaderFunctionArgs) {

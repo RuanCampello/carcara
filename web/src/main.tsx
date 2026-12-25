@@ -4,6 +4,7 @@ import { createBrowserRouter, type LoaderFunction } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import {
   AppLayout,
+  Loading,
   Unreachable,
   loader as accountLoader,
 } from "./components/layout/app-layout";
@@ -32,7 +33,7 @@ const router = createBrowserRouter([
     loader: keepLoad("app", accountLoader),
     ErrorBoundary: Unreachable,
     element: <AppLayout actions={<NewTransaction />} />,
-    HydrateFallback: () => null,
+    HydrateFallback: Loading,
     children: [
       keptScreen("/", dashboard),
       keptScreen("/positions", positions),

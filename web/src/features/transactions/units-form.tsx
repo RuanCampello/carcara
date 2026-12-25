@@ -1,16 +1,16 @@
 import { useState } from "react";
 import { DialogError, DialogForm } from "@/components/dialog";
+import { localToday } from "@/lib/day";
 import { parseDecimal } from "@/lib/decimal";
 import { formatDecimal, formatShortDate } from "@/lib/format";
 import { createTrade, updateTrade, type FoundAsset, type NewTrade, type Trade } from "./api";
 import {
-  DateField,
   DecimalField,
   PRICE_LIMIT,
   QUANTITY_LIMIT,
   SaveFooter,
+  TradeDateField,
   isPastDate,
-  localToday,
   quantityDecimals,
 } from "./fields";
 import { tradeTotal } from "./trade";
@@ -65,7 +65,7 @@ export function UnitsForm({
       }
     >
       <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-        <DateField label="Data" value={date} onChange={setDate} />
+        <TradeDateField label="Data" value={date} onChange={setDate} />
         <DecimalField
           label="Quantidade"
           placeholder="0"
@@ -99,7 +99,8 @@ export function UnitsForm({
       <SaveFooter
         label="Total"
         total={tradeTotal(side, parsed.quantity, parsed.price, parsed.fees)}
-        disabled={!trade || saving}
+        disabled={!trade}
+        busy={saving}
         onCancel={onClose}
       />
     </DialogForm>

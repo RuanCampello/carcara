@@ -1,37 +1,49 @@
 import type { InputHTMLAttributes, ReactNode } from "react";
 
+export const fieldBox =
+  "flex h-9 items-center gap-1 rounded-6 border border-strong bg-app px-3 text-body text-primary focus-within:border-accent";
+
 /** one choice out of a few, all in sight */
 export function Choices<Value extends string>({
   legend,
   showLegend,
   options,
+  icons,
   value,
   onChange,
 }: {
   legend: string;
   showLegend?: boolean;
   options: Record<Value, string>;
+  /** makes the choices share the whole width */
+  icons?: Record<Value, ReactNode>;
   value: Value;
   onChange: (value: Value) => void;
 }) {
   return (
-    <fieldset className="flex min-w-0 flex-wrap gap-1">
+    <fieldset className="min-w-0">
       <legend className={showLegend ? "mb-1 text-caption text-secondary" : "sr-only"}>{legend}</legend>
-      {(Object.keys(options) as Value[]).map((option) => (
-        <label
-          key={option}
-          className="flex h-9 cursor-pointer items-center rounded-6 px-3 text-secondary has-checked:bg-inverse has-checked:text-on-accent has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent transition-colors"
-        >
-          <input
-            type="radio"
-            name={legend}
-            checked={option === value}
-            onChange={() => onChange(option)}
-            className="sr-only"
-          />
-          {options[option]}
-        </label>
-      ))}
+      <div
+        data-wide={icons !== undefined || undefined}
+        className="group flex w-fit max-w-full flex-wrap gap-1 rounded-6 bg-raised/60 p-1.5 data-wide:w-full"
+      >
+        {(Object.keys(options) as Value[]).map((option) => (
+          <label
+            key={option}
+            className="flex h-7 cursor-pointer items-center justify-center gap-2 rounded-3 px-3 text-secondary transition-colors group-data-wide:h-8 group-data-wide:flex-1 hover:text-primary has-checked:bg-(--border-strong) has-checked:font-semibold has-checked:text-primary has-focus-visible:outline-2 has-focus-visible:outline-accent"
+          >
+            <input
+              type="radio"
+              name={legend}
+              checked={option === value}
+              onChange={() => onChange(option)}
+              className="sr-only"
+            />
+            {icons?.[option]}
+            {options[option]}
+          </label>
+        ))}
+      </div>
     </fieldset>
   );
 }
@@ -48,9 +60,7 @@ export function FieldBox({
   return (
     <label className="flex flex-col gap-1 text-caption text-secondary">
       {label}
-      <span className="flex h-10 items-center gap-1 rounded-6 border border-strong bg-app px-3 text-body text-primary focus-within:border-accent">
-        {children}
-      </span>
+      <span className={fieldBox}>{children}</span>
       {help}
     </label>
   );

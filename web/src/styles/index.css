@@ -15,3 +15,41 @@
     @apply bg-app font-sans text-body text-primary;
   }
 }
+
+/* what is behind an open window stays still */
+html:has(dialog:modal) {
+  overflow: hidden;
+  /* the backdrop does not reach the place of the scrollbar */
+  background-color: color-mix(in srgb, var(--bg-app) 40%, black);
+}
+
+html {
+  scrollbar-gutter: stable;
+  background-color: var(--bg-app);
+  transition: background-color 200ms;
+}
+
+/* what was asked for is on its way */
+button[aria-busy="true"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  opacity: 0.75;
+
+  &::before {
+    content: "";
+    width: 1em;
+    height: 1em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 700ms linear infinite;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

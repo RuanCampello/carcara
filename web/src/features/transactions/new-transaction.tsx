@@ -8,6 +8,7 @@ import { fetchFixedIncome, type FixedIncome, type NewTrade, type Trade } from ".
 import { AssetSearch, ChosenAsset, type Choice } from "./asset-search";
 import { SaveFooter } from "./fields";
 import { FixedIncomeForm } from "./fixed-income-form";
+import { KindIcon } from "./kind-icon";
 import { sideLabels } from "./trade";
 import { isProduct, type AssetType } from "./types";
 import { UnitsForm } from "./units-form";
@@ -20,7 +21,7 @@ export function NewTransaction() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex h-11 cursor-pointer items-center gap-2 rounded-6 bg-accent px-4 font-bold text-on-accent"
+        className="flex h-9 cursor-pointer items-center gap-2 rounded-6 bg-accent px-3.5 font-semibold text-on-accent"
       >
         <PlusIcon size={16} weight="bold" />
         Lançamento
@@ -63,7 +64,13 @@ export function TransactionDialog({ editing, onClose }: { editing?: Trade; onClo
       className="w-140"
       onClose={onClose}
     >
-      <Choices legend="Operação" options={sideLabels(inUnits)} value={side} onChange={changeSide} />
+      <Choices
+        legend="Operação"
+        options={sideLabels(inUnits)}
+        icons={{ buy: <KindIcon kind="buy" />, sell: <KindIcon kind="sell" /> }}
+        value={side}
+        onChange={changeSide}
+      />
 
       <div className="flex flex-col gap-1">
         <label htmlFor="asset" className="text-caption text-secondary">

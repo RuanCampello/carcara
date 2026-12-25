@@ -3,7 +3,7 @@ import { Money } from "@/components/money";
 import { MonthBars } from "@/components/month-bars";
 import { YearPicker } from "@/components/year-picker";
 import type { Trade } from "@/features/transactions/api";
-import { localToday } from "@/features/transactions/fields";
+import { localToday } from "@/lib/day";
 import { tradeTotal } from "@/features/transactions/trade";
 import { formatReais, formatThousands } from "@/lib/format";
 

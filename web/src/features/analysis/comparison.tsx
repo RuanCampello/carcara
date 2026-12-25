@@ -85,7 +85,7 @@ function ComparisonTable({
                 style={{ animationDelay: `${index * 40}ms` }}
                 className="border-b border-default transition-colors last:border-0 hover:bg-raised data-own:bg-accent-20 data-own:font-semibold motion-safe:animate-unfold"
               >
-                <th scope="row" className="h-11 rounded-l-6 px-3 text-left font-medium">
+                <th scope="row" className="h-9 rounded-l-6 px-3 text-left font-medium">
                   {name}
                 </th>
                 {cells.map((cell, column) => (

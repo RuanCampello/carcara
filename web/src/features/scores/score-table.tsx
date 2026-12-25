@@ -49,7 +49,7 @@ export function ScoreTable({
               <tr
                 key={position.id}
                 style={appearsAfter(index)}
-                className="h-12.5 not-last:*:border-b *:border-default motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
+                className="h-10 not-last:*:border-b *:border-default motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
               >
                 <th title={position.name} className="max-w-52 truncate pr-4 text-left font-semibold">
                   {position.label}

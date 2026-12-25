@@ -7,7 +7,7 @@ import { providers, refusal } from "./providers";
 import { useSubmit } from "./use-submit";
 
 const secondary =
-  "h-11 cursor-pointer rounded-6 border border-strong px-4 font-bold transition-colors hover:bg-raised";
+  "h-9 cursor-pointer rounded-6 border border-strong px-3.5 font-semibold transition-colors hover:bg-raised";
 
 export function AccountSettings({ account, offered }: { account: Account; offered: Provider[] }) {
   const { revalidate } = useRevalidator();
@@ -47,7 +47,8 @@ export function AccountSettings({ account, offered }: { account: Account; offere
           <button
             type="submit"
             disabled={!changed || busy}
-            className="h-11 cursor-pointer rounded-6 bg-accent px-4 font-bold text-on-accent transition-opacity disabled:cursor-default disabled:opacity-40"
+            aria-busy={busy}
+            className="h-9 cursor-pointer rounded-6 bg-accent px-3.5 font-semibold text-on-accent transition-opacity disabled:cursor-default disabled:opacity-40"
           >
             Salvar
           </button>
@@ -77,13 +78,14 @@ function Connections({ account, offered }: { account: Account; offered: Provider
           const linked = account.linked.includes(provider);
           const isLastWayIn = !account.has_password && account.linked.length === 1;
           return (
-            <li key={provider} className="flex h-14 items-center gap-2.5 border-t border-default">
+            <li key={provider} className="flex h-11 items-center gap-2.5 border-t border-default">
               <Icon size={20} weight="bold" />
               <span className="flex-1 font-semibold">{name}</span>
               {linked ? (
                 <button
                   type="button"
                   disabled={busy || isLastWayIn}
+                  aria-busy={busy}
                   title={isLastWayIn ? "Crie uma senha antes" : undefined}
                   onClick={() => submit(() => unlink(provider))}
                   className="cursor-pointer text-secondary transition-colors enabled:hover:text-primary disabled:cursor-default disabled:opacity-40"
@@ -141,7 +143,8 @@ function PasswordDialog({ hasPassword, onClose }: { hasPassword: boolean; onClos
         </DialogError>
         <DialogActions
           confirm={hasPassword ? "Trocar" : "Criar"}
-          disabled={(hasPassword && !current) || password.length < 8 || busy}
+          disabled={(hasPassword && !current) || password.length < 8}
+          busy={busy}
           onCancel={onClose}
         />
       </DialogForm>

@@ -43,18 +43,32 @@ export function riskOf({ growth }: Curve, history: Snapshot[]): Risk | null {
   if (history.length <= FEWEST_DAYS) return null;
 
   const changes = changesOf(growth);
-  const cdi = changesOf(history.map(({ cdi }) => cdi));
-  const excess = changes.map((change, index) => change - cdi[index]);
   const ibovespa =
     history[0].ibovespa === null ? null : changesOf(history.map(({ ibovespa }) => ibovespa ?? 1));
-  const swing = deviation(excess);
 
   return {
-    volatility: deviation(changes) * Math.sqrt(BUSINESS_DAYS),
-    sharpe: swing === 0 ? null : (mean(excess) / swing) * Math.sqrt(BUSINESS_DAYS),
+    volatility: yearly(changes),
+    sharpe: sharpeOf(growth, history.map(({ cdi }) => cdi)),
     beta: ibovespa && covariance(changes, ibovespa) / covariance(ibovespa, ibovespa),
     worstFall: Math.min(...fallsOf(growth)),
   };
+}
+
+/** how much something swings in a year, or null when there are too few days to tell */
+export function volatilityOf(growth: number[]) {
+  return growth.length <= FEWEST_DAYS ? null : yearly(changesOf(growth));
+}
+
+export function sharpeOf(growth: number[], cdi: number[]) {
+  if (growth.length <= FEWEST_DAYS) return null;
+  const free = changesOf(cdi);
+  const excess = changesOf(growth).map((change, index) => change - free[index]);
+  const swing = deviation(excess);
+  return swing === 0 ? null : (mean(excess) / swing) * Math.sqrt(BUSINESS_DAYS);
+}
+
+function yearly(changes: number[]) {
+  return deviation(changes) * Math.sqrt(BUSINESS_DAYS);
 }
 
 /** how far below its highest value so far something was on each day */

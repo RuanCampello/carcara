@@ -91,7 +91,7 @@ function RestoreDialog({ onClose }: { onClose: () => void }) {
         )}
         {ready && <DialogError>Tudo o que está registrado hoje será substituído.</DialogError>}
         <DialogError>{error}</DialogError>
-        <DialogActions confirm="Restaurar" disabled={!ready || busy} onCancel={onClose} />
+        <DialogActions confirm="Restaurar" disabled={!ready} busy={busy} onCancel={onClose} />
       </DialogForm>
     </Dialog>
   );

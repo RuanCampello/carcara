@@ -16,7 +16,7 @@ export function Component() {
   const [trades, events, maturities] = useLoaderData<typeof loader>();
 
   return (
-    <div className="flex h-[calc(100dvh-(--spacing(27)))] flex-col gap-4 xl:h-[calc(100dvh-(--spacing(31)))]">
+    <div className="flex h-[calc(100dvh-(--spacing(24)))] flex-col gap-4 xl:h-[calc(100dvh-(--spacing(28)))]">
       <div className="flex justify-between">
         <Title>Lançamentos</Title>
         <ImportTransactions />

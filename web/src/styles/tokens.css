@@ -30,6 +30,9 @@
   --series-ipca: #79d3dd;
   --series-sp500: #e58ac0;
   --chart-neutral: #8b8795;
+
+  --purchase: #2fbf8c;
+  --sale: #ef6a70;
 }
 
 :root[data-theme="red"] {
@@ -73,6 +76,9 @@
   --color-series-ipca: var(--series-ipca);
   --color-series-sp500: var(--series-sp500);
   --color-chart-neutral: var(--chart-neutral);
+
+  --color-purchase: var(--purchase);
+  --color-sale: var(--sale);
 }
 
 @theme {
@@ -82,33 +88,33 @@
   --radius-6: 6px;
   --radius-10: 10px;
 
-  --text-display: 52px;
-  --text-display--line-height: 56px;
+  --text-display: 40px;
+  --text-display--line-height: 44px;
   --text-display--letter-spacing: -0.03em;
   --text-display--font-weight: 800;
 
-  --text-title: 31px;
-  --text-title--line-height: 36px;
+  --text-title: 24px;
+  --text-title--line-height: 30px;
   --text-title--letter-spacing: -0.025em;
-  --text-title--font-weight: 800;
+  --text-title--font-weight: 700;
 
-  --text-number: 27px;
-  --text-number--line-height: 32px;
+  --text-number: 20px;
+  --text-number--line-height: 26px;
   --text-number--letter-spacing: -0.025em;
-  --text-number--font-weight: 800;
+  --text-number--font-weight: 700;
 
-  --text-section: 17px;
-  --text-section--line-height: 22px;
-  --text-section--font-weight: 700;
+  --text-section: 15px;
+  --text-section--line-height: 20px;
+  --text-section--font-weight: 600;
 
-  --text-body: 15px;
-  --text-body--line-height: 21px;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
 
-  --text-caption: 13px;
-  --text-caption--line-height: 18px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
 
-  --text-micro: 12px;
-  --text-micro--line-height: 15px;
+  --text-micro: 11px;
+  --text-micro--line-height: 14px;
   --text-micro--font-weight: 500;
 
   --animate-unfold: unfold 400ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
@@ -119,6 +125,8 @@
 
   --animate-draw: draw 900ms cubic-bezier(0.4, 0, 0.2, 1) backwards;
 
+  --animate-wait: wait 1.2s ease-in-out infinite;
+
   --animate-sway: sway 5s ease-in-out infinite;
 
   --animate-look: look 14s ease-out -6.5s infinite;
@@ -128,6 +136,15 @@
   --animate-hop: hop 14s ease-in-out -6.5s infinite;
 
   --animate-blink: blink 4.5s linear infinite;
+
+  @keyframes wait {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(350%);
+    }
+  }
 
   @keyframes sway {
     15% {

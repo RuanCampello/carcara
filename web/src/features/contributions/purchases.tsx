@@ -5,11 +5,11 @@ import type { AssetClass } from "@/features/positions/api";
 import type { Subclass } from "@/features/positions/portfolio";
 import { createTrades } from "@/features/transactions/api";
 import {
-  localToday,
   PRICE_LIMIT,
   QUANTITY_LIMIT,
   quantityDecimals,
 } from "@/features/transactions/fields";
+import { localToday } from "@/lib/day";
 import { parseDecimal } from "@/lib/decimal";
 import { formatDecimal, formatQuantity, formatReais, formatShare } from "@/lib/format";
 import { appearsAfter } from "@/lib/sliding-rows";
@@ -130,7 +130,7 @@ export function Purchases({
               setStatus("idle");
             }}
           />
-          <label className="flex h-14 w-55 items-center gap-1.5 rounded-6 border border-strong bg-app px-4 text-number focus-within:border-accent">
+          <label className="flex h-11 w-48 items-center gap-1.5 rounded-6 border border-strong bg-app px-4 text-number focus-within:border-accent">
             R$
             <input
               aria-label="Valor do aporte"
@@ -231,8 +231,9 @@ export function Purchases({
             <button
               type="button"
               disabled={!valid || bought.length === 0 || status === "saving"}
+              aria-busy={status === "saving"}
               onClick={register}
-              className="h-11 cursor-pointer rounded-6 bg-accent px-4 font-bold text-on-accent disabled:cursor-default disabled:opacity-40"
+              className="h-9 cursor-pointer rounded-6 bg-accent px-3.5 font-semibold text-on-accent disabled:cursor-default disabled:opacity-40"
             >
               Registrar {bought.length} {bought.length === 1 ? "compra" : "compras"}
             </button>
@@ -340,7 +341,7 @@ function Entry({
   onChange: (text: string) => void;
 }) {
   return (
-    <span className="flex h-11 w-45 items-center gap-1.5 rounded-6 border border-strong bg-app px-3 focus-within:border-accent has-aria-invalid:border-primary">
+    <span className="flex h-9 w-40 items-center gap-1.5 rounded-6 border border-strong bg-app px-3 focus-within:border-accent has-aria-invalid:border-primary">
       {prefix && <span className="text-secondary">{prefix}</span>}
       <input
         aria-label={label}

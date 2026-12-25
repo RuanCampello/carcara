@@ -8,7 +8,7 @@ import {
   SquaresFourIcon,
   TextAlignRightIcon,
 } from "@phosphor-icons/react";
-import { NavLink } from "react-router";
+import { NavLink, useLocation, useNavigation } from "react-router";
 import carcara from "@/assets/carcara.svg";
 
 const items = [
@@ -23,6 +23,10 @@ const items = [
 ];
 
 export function Sidebar() {
+  const { pathname } = useLocation();
+  // the one just clicked, even before it loads
+  const shown = useNavigation().location?.pathname ?? pathname;
+
   return (
     // on a phone it is a menu, opened from the header
     <aside
@@ -33,13 +37,13 @@ export function Sidebar() {
           event.currentTarget.hidePopover();
         }
       }}
-      className="fixed inset-y-0 right-auto left-0 h-dvh w-56 shrink-0 flex-col overflow-y-auto border-r border-default bg-app text-primary select-none backdrop:bg-black/60 open:flex motion-safe:open:animate-unfold md:sticky md:top-0 md:flex md:animate-none"
+      className="fixed inset-y-0 right-auto left-0 h-dvh w-52 shrink-0 flex-col overflow-y-auto border-r border-default bg-app text-primary select-none backdrop:bg-black/60 open:flex motion-safe:open:animate-unfold md:sticky md:top-0 md:flex md:animate-none"
     >
-      <div className="relative h-38 shrink-0 overflow-hidden bg-accent">
+      <div className="relative h-35 shrink-0 overflow-hidden bg-accent">
         <img
           src={carcara}
           alt=""
-          className="absolute -top-[25.45px] -left-[10.18px] max-w-none"
+          className="absolute -top-[23.6px] -left-[9.4px] w-[226.9px] max-w-none"
         />
       </div>
       <p className="border-b border-default px-5 pt-2.5 pb-3 text-number select-none">Carcará</p>
@@ -49,9 +53,10 @@ export function Sidebar() {
             key={href}
             to={href}
             end
-            className="group flex h-9 shrink-0 items-center gap-2.5 rounded-6 px-2.5 font-medium text-secondary max-md:h-11 hover:text-primary aria-[current=page]:bg-raised aria-[current=page]:text-primary transition-colors"
+            data-shown={href === shown || undefined}
+            className="group flex h-8 shrink-0 items-center gap-2.5 rounded-6 px-2.5 font-medium text-secondary max-md:h-11 hover:text-primary data-shown:bg-raised data-shown:text-primary transition-colors"
           >
-            <Icon size={20} weight="bold" className="group-aria-[current=page]:text-accent" />
+            <Icon size={18} weight="bold" className="group-data-shown:text-accent" />
             {label}
           </NavLink>
         ))}

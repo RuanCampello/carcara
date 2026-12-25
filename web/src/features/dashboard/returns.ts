@@ -2,6 +2,9 @@ import type { Snapshot } from "./api";
 
 const DAY = 86_400_000;
 
+/** past this there is no rate to find */
+const MOST_GROWTH = 1e6;
+
 /** a month or a quarter by its last day, with what the portfolio and the CDI earned during it */
 export type Period = { last: Snapshot; change: number; cdi: number };
 
@@ -40,24 +43,36 @@ export function yearlyGrowth(history: Snapshot[]) {
 
 /** the yearly rate at which everything put in would have become today's value */
 export function internalRate(history: Snapshot[]) {
+  const years = yearsBetween(history[0], history[history.length - 1]);
+  const total = years < 1 ? null : internalReturn(history);
+  return total === null ? null : (1 + total) ** (1 / years) - 1;
+}
+
+/** what the same rate adds up to from the first day to the last */
+export function internalReturn(history: Pick<Snapshot, "on" | "value" | "flow">[]) {
   const last = history[history.length - 1];
-  if (yearsBetween(history[0], last) < 1) return null;
+  const years = yearsBetween(history[0], last);
+  if (years === 0) return null;
 
   const flows = history
     .filter(({ flow }) => flow !== 0)
-    .map((day) => ({ flow: day.flow, years: yearsBetween(day, last) }));
-  const excess = (rate: number) =>
-    flows.reduce((sum, { flow, years }) => sum + flow * (1 + rate) ** years, 0) - last.value;
+    .map((day) => ({ flow: day.flow, part: yearsBetween(day, last) / years }));
+  const excess = (growth: number) =>
+    flows.reduce((sum, { flow, part }) => sum + flow * growth ** part, 0) - last.value;
 
-  let low = -0.99;
-  let high = 10;
-  if (excess(low) > 0 || excess(high) < 0) return null;
+  let low = 0;
+  let high = 1;
+  while (excess(high) < 0) {
+    high *= 2;
+    if (high > MOST_GROWTH) return null;
+  }
+  if (excess(low) > 0) return null;
   while (high - low > 1e-6) {
     const middle = (low + high) / 2;
     if (excess(middle) > 0) high = middle;
     else low = middle;
   }
-  return low;
+  return low - 1;
 }
 
 function monthsBefore(date: string, count: number) {
@@ -68,6 +83,6 @@ function monthsBefore(date: string, count: number) {
     .slice(0, 10);
 }
 
-function yearsBetween(from: Snapshot, to: Snapshot) {
+function yearsBetween(from: Pick<Snapshot, "on">, to: Pick<Snapshot, "on">) {
   return (Date.parse(to.on) - Date.parse(from.on)) / DAY / 365.25;
 }

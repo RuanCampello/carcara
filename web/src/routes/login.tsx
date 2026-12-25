@@ -87,7 +87,8 @@ export function Component() {
           <button
             type="submit"
             disabled={busy}
-            className="h-10 cursor-pointer rounded-6 bg-accent font-bold text-on-accent transition-opacity disabled:cursor-default disabled:opacity-40"
+            aria-busy={busy}
+            className="h-9 cursor-pointer rounded-6 bg-accent font-semibold text-on-accent transition-opacity disabled:cursor-default disabled:opacity-40"
           >
             {creating ? "Criar conta" : "Entrar"}
           </button>
@@ -103,7 +104,7 @@ export function Component() {
                     <a
                       key={provider}
                       href={`/api/oauth/${provider}`}
-                      className="flex h-10 flex-1 items-center justify-center gap-2 rounded-6 border border-strong font-bold transition-colors hover:bg-raised"
+                      className="flex h-9 flex-1 items-center justify-center gap-2 rounded-6 border border-strong font-semibold transition-colors hover:bg-raised"
                     >
                       <Icon size={18} weight="bold" />
                       {name}

@@ -32,6 +32,11 @@ export function keepLoad(path: string, load: LoaderFunction): LoaderFunction {
   };
 }
 
+/** whether a screen opens at once, instead of after loading */
+export function isKept(path: string) {
+  return kept.has(path);
+}
+
 export function refreshKept(router: DataRouter) {
   router.subscribe(({ navigation, location }) => {
     navigating = navigation.state !== "idle";

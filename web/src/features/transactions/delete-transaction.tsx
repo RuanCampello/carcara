@@ -53,7 +53,7 @@ export function DeleteTransaction({ trade, onClose }: { trade: Trade; onClose: (
 
         <DialogError>{error}</DialogError>
 
-        <DialogActions confirm="Apagar" disabled={deleting} onCancel={onClose} />
+        <DialogActions confirm="Apagar" disabled={false} busy={deleting} onCancel={onClose} />
       </DialogForm>
     </Dialog>
   );

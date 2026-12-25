@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Money } from "@/components/money";
-import { localToday } from "@/features/transactions/fields";
+import { localToday } from "@/lib/day";
 import { formatDate, formatDecimal, formatQuantity, formatReais, formatShortDate } from "@/lib/format";
 import { byAssetAndDay, kindLabels, nameOf, sumNet, type Payment } from "./income";
 

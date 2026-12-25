@@ -1,5 +1,6 @@
 import { MagnifyingGlassIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Skeleton } from "@/components/skeleton";
 import type { AssetClass, Product } from "@/features/positions/api";
 import { classLabels } from "@/features/positions/portfolio";
 import { formatDate, formatReais } from "@/lib/format";
@@ -129,6 +130,7 @@ export function AssetSearch({
     if (["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) event.preventDefault();
   };
 
+  const waits = (searches && !results) || (product !== null && registered === undefined);
   const notice = searchNotice({ product, side, registered, query, results, empty: !options.length });
 
   return (
@@ -174,7 +176,7 @@ export function AssetSearch({
           />
         )}
       </Box>
-      {(options.length > 0 || notice) && (
+      {(options.length > 0 || notice || waits) && (
         <div
           id="asset-results"
           role="listbox"
@@ -211,6 +213,13 @@ export function AssetSearch({
               ))}
             </div>
           ))}
+          {waits && (
+            <div role="status" aria-label="Buscando" className="flex flex-col gap-4 px-3 py-3">
+              {["w-3/5", "w-2/5", "w-1/2"].map((width) => (
+                <Skeleton key={width} className={`h-4 ${width}`} />
+              ))}
+            </div>
+          )}
           {notice && <p className="px-3 py-2.5 text-secondary">{notice}</p>}
         </div>
       )}
@@ -368,7 +377,7 @@ function OptionRow({
       aria-selected={active}
       onPointerMove={onPointerMove}
       onClick={option.choose}
-      className="flex min-h-10 cursor-pointer items-center gap-3 rounded-6 px-3 aria-selected:bg-raised"
+      className="flex min-h-9 cursor-pointer items-center gap-3 rounded-6 px-3 aria-selected:bg-raised"
     >
       {option.content}
     </div>
@@ -377,7 +386,7 @@ function OptionRow({
 
 function Box({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-10 items-center gap-2.5 rounded-6 border border-strong bg-app px-3 focus-within:border-accent">
+    <div className="flex h-9 items-center gap-2.5 rounded-6 border border-strong bg-app px-3 focus-within:border-accent">
       <MagnifyingGlassIcon size={20} className="shrink-0 text-secondary" />
       {children}
     </div>

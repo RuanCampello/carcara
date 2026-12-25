@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useRevalidator } from "react-router";
 
 export function Title({ children }: { children: ReactNode }) {
-  return <h1 className="flex h-11 shrink-0 items-center text-title">{children}</h1>;
+  return <h1 className="flex h-10 shrink-0 items-center text-title">{children}</h1>;
 }
 
 /** one number of the row beside a title, inside a `dl` */
@@ -30,8 +30,9 @@ export function RetryButton() {
     <button
       type="button"
       disabled={state === "loading"}
+      aria-busy={state === "loading"}
       onClick={revalidate}
-      className="h-11 cursor-pointer rounded-6 border border-strong px-4 font-bold text-primary"
+      className="h-9 cursor-pointer rounded-6 border border-strong px-3.5 font-semibold text-primary"
     >
       Tentar de novo
     </button>

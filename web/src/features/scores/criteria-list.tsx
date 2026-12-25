@@ -24,7 +24,7 @@ export function CriteriaList({
         <button
           type="button"
           onClick={() => setEditing("new")}
-          className="h-11 cursor-pointer rounded-6 border border-strong px-4 font-bold"
+          className="h-9 cursor-pointer rounded-6 border border-strong px-3.5 font-semibold"
         >
           + Critério
         </button>
@@ -39,7 +39,7 @@ export function CriteriaList({
                 type="button"
                 data-active={criterion.id === active || undefined}
                 onClick={() => setEditing(criterion)}
-                className="-mx-2 flex h-10.5 w-[calc(100%+1rem)] cursor-pointer items-center gap-3 rounded-6 px-2 text-left transition-colors hover:bg-raised/60 data-active:bg-raised"
+                className="-mx-2 flex h-9 w-[calc(100%+1rem)] cursor-pointer items-center gap-3 rounded-6 px-2 text-left transition-colors hover:bg-raised/60 data-active:bg-raised"
               >
                 <span className="w-4.5 text-right text-caption text-secondary tabular-nums">
                   {index + 1}
@@ -86,6 +86,7 @@ function Empty({ assetClass }: { assetClass: AssetClass }) {
         <button
           type="button"
           disabled={status === "saving"}
+          aria-busy={status === "saving"}
           onClick={() => accept(labels)}
           className="cursor-pointer font-medium text-accent"
         >

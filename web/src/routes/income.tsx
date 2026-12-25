@@ -11,7 +11,7 @@ import { IncomeByMonth } from "@/features/income/income-by-month";
 import { ByAsset, MonthByAsset } from "@/features/income/by-asset";
 import { fetchHoldings } from "@/features/positions/api";
 import { fetchTrades } from "@/features/transactions/api";
-import { localToday } from "@/features/transactions/fields";
+import { localToday } from "@/lib/day";
 import { formatReais, formatShare } from "@/lib/format";
 
 export async function loader({ request: { signal } }: LoaderFunctionArgs) {

@@ -8,6 +8,7 @@ import type { CorporateEvent, Maturity, Trade } from "./api";
 import { completion, eventLabels } from "./corporate-event";
 import { CorporateEventDialog } from "./corporate-event-dialog";
 import { DeleteTransaction } from "./delete-transaction";
+import { KindIcon, type Kind } from "./kind-icon";
 import { TransactionDialog } from "./new-transaction";
 import { sideLabels, tradeTotal } from "./trade";
 
@@ -38,7 +39,7 @@ export function HistoryTable({
         >
           <colgroup>
             <col className="w-35" />
-            <col className="w-36" />
+            <col className="w-44" />
             <col />
             <col className="w-30" />
             <col className="w-36" />
@@ -101,7 +102,18 @@ function byDate(entries: Entry[]) {
 }
 
 const rowClassName =
-  "h-12 not-last:*:border-b *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]";
+  "h-9 not-last:*:border-b *:border-default transition-colors hover:bg-raised/60 motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]";
+
+function KindCell({ kind, children }: { kind: Kind; children: string }) {
+  return (
+    <td className="text-secondary">
+      <span className="flex items-center gap-2">
+        <KindIcon kind={kind} />
+        {children}
+      </span>
+    </td>
+  );
+}
 
 function MaturityRow({ maturity, order }: { maturity: Maturity; order: number }) {
   const { asset, on, quantity, amount } = maturity;
@@ -109,8 +121,8 @@ function MaturityRow({ maturity, order }: { maturity: Maturity; order: number })
   return (
     <tr style={appearsAfter(order)} className={rowClassName}>
       <td className="pl-5 text-left text-secondary">{formatDate(on)}</td>
-      <td className="text-left text-secondary">Vencimento</td>
-      <th title={asset.name} className="truncate text-left font-semibold">
+      <KindCell kind="maturity">Vencimento</KindCell>
+      <th title={asset.name} className="truncate text-left font-medium">
         {asset.name}
       </th>
       <td className="text-secondary">
@@ -143,8 +155,8 @@ function CorporateEventRow({
   return (
     <tr style={appearsAfter(order)} className={rowClassName}>
       <td className="pl-5 text-left text-secondary">{formatDate(ex_date)}</td>
-      <td className="text-left text-secondary">{eventLabels[kind]}</td>
-      <th title={asset.name} className="truncate text-left font-semibold">
+      <KindCell kind={kind}>{eventLabels[kind]}</KindCell>
+      <th title={asset.name} className="truncate text-left font-medium">
         {asset.ticker}
       </th>
       <td className="text-secondary">
@@ -159,7 +171,7 @@ function CorporateEventRow({
               type="button"
               aria-label={`Completar ${description}`}
               onClick={() => onComplete(event)}
-              className="h-10 cursor-pointer text-accent hover:underline"
+              className="h-8 cursor-pointer text-accent hover:underline"
             >
               Completar
             </button>
@@ -197,8 +209,8 @@ function TradeRow({
   return (
     <tr style={appearsAfter(order)} className={rowClassName}>
       <td className="pl-5 text-left text-secondary">{date}</td>
-      <td className="text-left text-secondary">{type}</td>
-      <th title={asset.name} className="truncate text-left font-semibold">
+      <KindCell kind={side}>{type}</KindCell>
+      <th title={asset.name} className="truncate text-left font-medium">
         {name}
       </th>
       <td className="text-secondary">
@@ -244,9 +256,9 @@ function RowAction({
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="flex size-10 cursor-pointer items-center justify-center rounded-6 text-secondary hover:bg-raised hover:text-primary"
+      className="flex size-8 cursor-pointer items-center justify-center rounded-6 text-secondary hover:bg-raised hover:text-primary"
     >
-      <Icon size={20} />
+      <Icon size={17} />
     </button>
   );
 }

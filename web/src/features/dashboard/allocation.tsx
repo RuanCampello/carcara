@@ -16,7 +16,7 @@ export function Allocation({ portfolio }: { portfolio: Portfolio }) {
           <Money>{formatReais(portfolio.value)}</Money>
         </p>
       </header>
-      <div aria-hidden className="flex h-11 gap-0.75 motion-safe:animate-unfold">
+      <div aria-hidden className="flex h-9 gap-0.75 motion-safe:animate-unfold">
         {categories.flatMap(({ subclasses }) =>
           subclasses
             .filter(({ value }) => value > 0)
