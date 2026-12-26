@@ -13,12 +13,21 @@ use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
-use std::{collections::BTreeMap, fmt};
+use std::collections::BTreeMap;
 
 /// a CDB or alike to register along with the first money put into it
 #[derive(Deserialize)]
 pub struct NewFixedIncome {
     product: Product,
+    #[serde(flatten)]
+    agreement: Agreement,
+    applied_on: NaiveDate,
+    amount: Decimal,
+}
+
+/// what was agreed with whoever issued a CDB or alike
+#[derive(Deserialize)]
+pub struct Agreement {
     issuer: String,
     #[serde(rename = "yield")]
     yields: Yield,
@@ -26,8 +35,6 @@ pub struct NewFixedIncome {
     matures_on: NaiveDate,
     /// days until a redemption is paid, or none when it only pays at maturity
     liquidity_days: Option<i32>,
-    applied_on: NaiveDate,
-    amount: Decimal,
 }
 
 /// a registered asset that still has money in it
@@ -101,43 +108,11 @@ pub async fn create(
     api: Api,
     Json(new): Json<NewFixedIncome>,
 ) -> Result<(StatusCode, Json<Created>)> {
-    new.validate()?;
-
-    let (class, indexer, index_percent, fixed_rate) = match new.yields {
-        Yield::CdiPercent => ("fixed_post", "cdi", new.rate, Decimal::ZERO),
-        Yield::CdiPlus => ("fixed_post", "cdi", Decimal::ONE_HUNDRED, new.rate),
-        Yield::IpcaPlus => ("fixed_inflation", "ipca", Decimal::ONE_HUNDRED, new.rate),
-        Yield::Fixed => ("fixed_pre", "none", Decimal::ZERO, new.rate),
-    };
-
     let mut transaction = api.db.begin().await?;
-    let asset_id = sqlx::query_scalar(
-        "insert into asset (user_id, class, name)
-        values ($1, $2::asset_class, $3)
-        returning id",
-    )
-    .bind(api.user_id)
-    .bind(class)
-    .bind(new.to_string())
-    .fetch_one(&mut *transaction)
-    .await?;
-
-    sqlx::query(
-        "insert into fixed_income
-            (asset_id, product, issuer, indexer, index_percent, fixed_rate, matures_on, liquidity_days)
-        values ($1, $2, $3, $4::fixed_indexer, $5, $6, $7, $8)",
-    )
-    .bind(asset_id)
-    .bind(new.product)
-    .bind(new.issuer.trim())
-    .bind(indexer)
-    .bind(index_percent)
-    .bind(fixed_rate)
-    .bind(new.matures_on)
-    .bind(new.liquidity_days)
-    .execute(&mut *transaction)
-    .await?;
-
+    let asset_id = new
+        .agreement
+        .register(&mut transaction, api.user_id, new.product, new.applied_on)
+        .await?;
     let application = Trade::application(asset_id, new.applied_on, new.amount);
     let id = application.insert(&mut transaction, api.user_id).await?;
     transaction.commit().await?;
@@ -204,6 +179,16 @@ pub async fn terms(
         .collect())
 }
 
+/// what is needed to accrue anything from a date on
+pub async fn indices(connection: &mut PgConnection, since: NaiveDate) -> sqlx::Result<Indices> {
+    let month = since.with_day(1).expect("every month has a 1st");
+
+    Ok(Indices {
+        cdi: points(connection, "cdi", since).await?,
+        ipca: points(connection, "ipca", month).await?,
+    })
+}
+
 /// the points of an index from a date on, and always its last one
 pub async fn points(
     connection: &mut PgConnection,
@@ -239,8 +224,82 @@ impl Stored {
     }
 }
 
-impl NewFixedIncome {
-    fn validate(&self) -> std::result::Result<(), InvalidFixedIncome> {
+impl Agreement {
+    /// stores the asset, without any money in it
+    async fn register(
+        &self,
+        connection: &mut PgConnection,
+        user_id: i64,
+        product: Product,
+        applied_on: NaiveDate,
+    ) -> Result<i64> {
+        self.validate(applied_on)?;
+
+        let (class, indexer, index_percent, fixed_rate) = match self.yields {
+            Yield::CdiPercent => ("fixed_post", "cdi", self.rate, Decimal::ZERO),
+            Yield::CdiPlus => ("fixed_post", "cdi", Decimal::ONE_HUNDRED, self.rate),
+            Yield::IpcaPlus => ("fixed_inflation", "ipca", Decimal::ONE_HUNDRED, self.rate),
+            Yield::Fixed => ("fixed_pre", "none", Decimal::ZERO, self.rate),
+        };
+        let asset_id = sqlx::query_scalar(
+            "insert into asset (user_id, class, name)
+            values ($1, $2::asset_class, $3)
+            returning id",
+        )
+        .bind(user_id)
+        .bind(class)
+        .bind(self.name(product))
+        .fetch_one(&mut *connection)
+        .await?;
+
+        sqlx::query(
+            "insert into fixed_income
+                (asset_id, product, issuer, indexer, index_percent, fixed_rate, matures_on, liquidity_days)
+            values ($1, $2, $3, $4::fixed_indexer, $5, $6, $7, $8)",
+        )
+        .bind(asset_id)
+        .bind(product)
+        .bind(self.issuer.trim())
+        .bind(indexer)
+        .bind(index_percent)
+        .bind(fixed_rate)
+        .bind(self.matures_on)
+        .bind(self.liquidity_days)
+        .execute(connection)
+        .await?;
+
+        Ok(asset_id)
+    }
+
+    /// the asset with everything equal, which is registered unless there is one
+    pub(super) async fn find_or_register(
+        &self,
+        connection: &mut PgConnection,
+        user_id: i64,
+        product: Product,
+        applied_on: NaiveDate,
+    ) -> Result<i64> {
+        let equal = sqlx::query_scalar(
+            "select id from asset
+            join fixed_income on asset_id = id
+            where user_id = $1 and name = $2 and matures_on = $3
+                and liquidity_days is not distinct from $4
+            limit 1",
+        )
+        .bind(user_id)
+        .bind(self.name(product))
+        .bind(self.matures_on)
+        .bind(self.liquidity_days)
+        .fetch_optional(&mut *connection)
+        .await?;
+
+        match equal {
+            Some(asset_id) => Ok(asset_id),
+            None => self.register(connection, user_id, product, applied_on).await,
+        }
+    }
+
+    fn validate(&self, applied_on: NaiveDate) -> std::result::Result<(), InvalidFixedIncome> {
         let ensure = |rule: bool, error| rule.then_some(()).ok_or(error);
 
         ensure(
@@ -251,23 +310,20 @@ impl NewFixedIncome {
             !self.rate.is_zero() && trades::fits(self.rate, RATE_LIMIT, 4),
             InvalidFixedIncome::Rate,
         )?;
-        ensure(self.matures_on > self.applied_on, InvalidFixedIncome::Maturity)?;
+        ensure(self.matures_on > applied_on, InvalidFixedIncome::Maturity)?;
         ensure(self.liquidity_days.is_none_or(|days| days >= 0), InvalidFixedIncome::Liquidity)
     }
-}
-
-/// the name of the asset, such as `CDB C6 Bank 104% CDI`
-impl fmt::Display for NewFixedIncome {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// such as `CDB C6 Bank 104% CDI`
+    fn name(&self, product: Product) -> String {
         let issuer = self.issuer.trim();
         let rate = self.rate.normalize().to_string().replace('.', ",");
+        let yields = match self.yields {
+            Yield::CdiPercent => format!("{rate}% CDI"),
+            Yield::CdiPlus => format!("CDI + {rate}%"),
+            Yield::IpcaPlus => format!("IPCA + {rate}%"),
+            Yield::Fixed => format!("{rate}%"),
+        };
 
-        write!(formatter, "{} {issuer} ", self.product)?;
-        match self.yields {
-            Yield::CdiPercent => write!(formatter, "{rate}% CDI"),
-            Yield::CdiPlus => write!(formatter, "CDI + {rate}%"),
-            Yield::IpcaPlus => write!(formatter, "IPCA + {rate}%"),
-            Yield::Fixed => write!(formatter, "{rate}%"),
-        }
+        format!("{product} {issuer} {yields}")
     }
 }

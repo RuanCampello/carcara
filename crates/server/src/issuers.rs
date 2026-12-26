@@ -13,12 +13,13 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::path::Path;
 
-/// a company or a fund with something that has been traded, that was not checked today or still lacks its old payouts
+/// a company or a fund that is due to be checked again
 #[derive(sqlx::FromRow)]
 struct Issuer {
     code: String,
     is_company: bool,
     has_old_payouts: bool,
+    wants_old_payouts: bool,
 }
 
 /// an asset of an issuer, traded or not
@@ -56,13 +57,19 @@ const OLD_PAYOUTS: &str = "listedCompaniesProxy/CompanyCall/GetListedCashDividen
 const PAGE_SIZE: u32 = 120;
 /// after so many failures in a row b3 is taken to be down
 const PATIENCE: usize = 3;
+/// of how many companies that nobody has traded the old payouts are asked for at a time
+/// b3 may take half a minute to answer with those of each
+const UNTRADED: i64 = 25;
 
 /// stores the splits, bonuses and payouts of every issuer of something that has been traded, at most once a day,
+/// then those of every other company each week, with their old payouts a few at a time, the largest first
 /// then what the companies declared the bonuses to be worth, keeping CVM's files in `directory`
 pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
-    let due: Vec<Issuer> = sqlx::query_as(
+    let mut due: Vec<Issuer> = sqlx::query_as(
         "select left(ticker, 4) as code, bool_or(class = 'stock') as is_company,
-            coalesce(bool_or(has_old_payouts), false) as has_old_payouts
+            coalesce(bool_or(has_old_payouts), false) as has_old_payouts,
+            bool_or(class = 'stock') and not coalesce(bool_or(has_old_payouts), false)
+                as wants_old_payouts
         from asset
         left join issuer on code = left(ticker, 4)
         where user_id is null and ticker is not null and class <> 'crypto'
@@ -74,6 +81,36 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     )
     .fetch_all(pool)
     .await?;
+    let untraded: Vec<Issuer> = sqlx::query_as(
+        "select code, true as is_company, has_old_payouts,
+            not has_old_payouts and place <= $1 as wants_old_payouts
+        from (
+            select company.code, checked_at, coalesce(has_old_payouts, false) as has_old_payouts,
+                row_number() over (
+                    partition by coalesce(has_old_payouts, false)
+                    order by (
+                        select max(profit) from statement where statement.code = company.code
+                    ) desc nulls last, company.code
+                ) as place
+            from company
+            left join issuer on issuer.code = company.code
+            where not exists (
+                select from trade
+                join asset on asset.id = asset_id
+                where left(ticker, 4) = company.code and asset.user_id is null
+            )
+        ) untraded
+        where checked_at is null or checked_at < now() - case
+            when not has_old_payouts and place <= $1 then interval '20 hours'
+            else interval '7 days'
+        end
+        order by code",
+    )
+    .bind(UNTRADED)
+    .fetch_all(pool)
+    .await?;
+    due.extend(untraded);
+
     let client = history::client();
     let mut unchecked = 0;
     let mut in_a_row = 0;
@@ -122,8 +159,7 @@ impl Issuer {
         let mut added = store_payouts(pool, &assets, &payouts, today).await?;
 
         let mut has_old_payouts = self.has_old_payouts;
-        if self.is_company
-            && !has_old_payouts
+        if self.wants_old_payouts
             && let Some(name) = supplement::trading_name(&answer)?
         {
             match old_payouts(client, &name).await {

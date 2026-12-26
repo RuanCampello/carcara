@@ -213,7 +213,8 @@ async fn import(pool: &PgPool, file: PathBuf) -> Result<u64, ImportError> {
 
     sqlx::query(
         "create temp table staging (
-            ticker text, name text, class asset_class, quoted_on date, close numeric
+            ticker text, name text, class asset_class, quoted_on date, close numeric,
+            volume numeric
         ) on commit drop",
     )
     .execute(&mut *transaction)
@@ -240,8 +241,9 @@ async fn import(pool: &PgPool, file: PathBuf) -> Result<u64, ImportError> {
     .await?;
 
     let added = sqlx::query(
-        "insert into quote (asset_id, quoted_on, close)
-        select coalesce(former.asset_id, asset.id), staging.quoted_on, staging.close
+        "insert into quote (asset_id, quoted_on, close, volume)
+        select coalesce(former.asset_id, asset.id), staging.quoted_on, staging.close,
+            case when staging.class = 'stock' then staging.volume end
         from staging
         left join lateral (
             select asset_id from former_ticker
@@ -271,12 +273,13 @@ fn to_csv(file: &Path) -> Result<Vec<u8>, ImportError> {
         let quote = quote?;
         writeln!(
             rows,
-            "{},\"{}\",{},{},{}",
+            "{},\"{}\",{},{},{},{}",
             quote.ticker,
             quote.name.replace('"', "\"\""),
             class_label(quote.class),
             quote.quoted_on,
-            quote.close
+            quote.close,
+            quote.volume
         )?;
     }
 

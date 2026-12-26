@@ -114,6 +114,14 @@ pub async fn received(
     Ok(income)
 }
 
+/// the part of JCP that is kept, by the day of payment
+pub fn jcp_tax(paid_on: NaiveDate) -> Decimal {
+    match paid_on.year() {
+        ..2026 => JCP_TAX_UNTIL_2025,
+        _ => JCP_TAX,
+    }
+}
+
 impl Income {
     pub const fn record_date(&self) -> NaiveDate {
         self.record_date
@@ -148,10 +156,7 @@ impl Income {
 
 impl Payout {
     fn jcp_tax(&self) -> Decimal {
-        match self.pay_date.unwrap_or(self.record_date).year() {
-            ..2026 => JCP_TAX_UNTIL_2025,
-            _ => JCP_TAX,
-        }
+        jcp_tax(self.pay_date.unwrap_or(self.record_date))
     }
 
     /// by how long each application stayed, on what a unit pays beyond the money it gives back

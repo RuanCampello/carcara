@@ -51,7 +51,7 @@ const FIRST_YEAR: i32 = 2020;
 /// companies still file and correct the reports of the last two years
 const REFRESH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// how many shares each unit bundles, as its bonus is declared by share
+/// how many shares each unit bundles, as companies count and declare by share
 const UNITS: [(&str, u32); 9] = [
     ("ALUP11", 3),
     ("BPAC11", 3),
@@ -77,7 +77,9 @@ pub async fn update(pool: &PgPool, client: &Client, directory: &Path) -> Result<
             order by quoted_on desc
             limit 1
         ) before on true
-        where kind = 'bonus' and unit_cost is null and ex_date >= make_date($1, 1, 1)
+        where kind = 'bonus' and unit_cost is null
+            and asset.id in (select asset_id from trade)
+            and ex_date >= make_date($1, 1, 1)
         order by ticker, ex_date",
     )
     .bind(FIRST_YEAR)
@@ -118,13 +120,17 @@ pub async fn update(pool: &PgPool, client: &Client, directory: &Path) -> Result<
     Ok(())
 }
 
+/// how many shares are in what trades as `ticker`, `None` for a unit that is not known
+pub fn shares_in(ticker: &str) -> Option<u32> {
+    match ticker.ends_with("11") {
+        true => UNITS.iter().find(|(unit, _)| *unit == ticker).map(|(_, shares)| *shares),
+        false => Some(1),
+    }
+}
+
 impl Undeclared {
     fn unit_cost(&self, quarters: &[Capital]) -> Option<Decimal> {
-        let shares = if self.ticker.ends_with("11") {
-            UNITS.iter().find(|(unit, _)| *unit == self.ticker)?.1
-        } else {
-            1
-        };
+        let shares = shares_in(&self.ticker)?;
         let bonus = Bonus {
             ex_date: self.ex_date,
             numerator: self.numerator,

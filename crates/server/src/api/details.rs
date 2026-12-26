@@ -1,5 +1,6 @@
 use super::{
     Api, Result,
+    assets::Product,
     corporate_events::{self, Applied},
     fixed_income,
     history::{self, AssetDay},
@@ -8,10 +9,16 @@ use super::{
 };
 use crate::history::today;
 use axum::{Json, extract::Path};
-use carcara_core::accrual::{Indices, Terms, Yield};
+use carcara_core::{
+    accrual::{self, Indices, Terms, Yield},
+    position::{Change, Event, Position},
+    tax::Application,
+};
 use chrono::{Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde::Serialize;
+use sqlx::PgConnection;
+use std::{cmp::Reverse, collections::VecDeque};
 
 /// everything about one asset the user has traded, empty for any other
 #[derive(Serialize)]
@@ -26,6 +33,8 @@ pub struct Details {
     paid_per_unit: f64,
     /// only of fixed income
     term: Option<Term>,
+    /// only of fixed income still held, if there is a way to tell
+    redemption: Option<Redemption>,
 }
 
 /// restated, like what a unit paid, as if every later split and bonus had already happened
@@ -46,6 +55,14 @@ struct Term {
     liquidity_days: Option<i32>,
 }
 
+/// what would be left after taxes if everything was redeemed today
+#[derive(Serialize)]
+struct Redemption {
+    value: Decimal,
+    taxes: Decimal,
+    exempt: bool,
+}
+
 /// from when a unit was worth `ratio` of what it had been
 struct Split {
     ex_date: NaiveDate,
@@ -54,7 +71,7 @@ struct Split {
 
 pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> {
     let mut connection = api.db.acquire().await?;
-    let events = trades::events(&mut connection, api.user_id, Some(asset_id)).await?;
+    let mut events = trades::events(&mut connection, api.user_id, Some(asset_id)).await?;
     let today = today();
     let since = today - Months::new(12);
 
@@ -114,6 +131,11 @@ pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> 
     .fetch_optional(&mut *connection)
     .await?;
 
+    let redemption = match events.get_mut(&asset_id) {
+        Some(events) => Redemption::load(&mut connection, asset_id, events).await?,
+        None => None,
+    };
+
     Ok(Json(Details {
         trades: trades::listed(&mut connection, api.user_id, Some(asset_id)).await?,
         income: income::received(&mut connection, &events).await?,
@@ -122,6 +144,7 @@ pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> 
         paid_per_unit: paid.iter().map(|(_, paid)| paid).sum(),
         closes: grown(&closes, &paid, &indices),
         term,
+        redemption,
     }))
 }
 
@@ -147,6 +170,115 @@ fn grown(closes: &[(NaiveDate, f64)], paid: &[(NaiveDate, f64)], indices: &Indic
             Close { on, price, growth, cdi }
         })
         .collect()
+}
+
+impl Redemption {
+    async fn load(
+        connection: &mut PgConnection,
+        asset_id: i64,
+        events: &mut [Event],
+    ) -> sqlx::Result<Option<Self>> {
+        let product: Option<Product> =
+            sqlx::query_scalar("select product from fixed_income where asset_id = $1")
+                .bind(asset_id)
+                .fetch_optional(&mut *connection)
+                .await?;
+        let applications = match product {
+            Some(_) => registered(connection, asset_id, events).await?,
+            None => treasury(connection, asset_id, events).await?,
+        };
+        let Some(applications) = applications.filter(|applications| !applications.is_empty())
+        else {
+            return Ok(None);
+        };
+
+        let exempt = match product {
+            Some(Product::Lci | Product::Lca | Product::Cri | Product::Cra) => true,
+            Some(Product::Cdb) | None => false,
+            // the ones for infrastructure are exempt, which was not asked when registering them
+            Some(Product::Debenture) => return Ok(None),
+        };
+        let today = today();
+        let taxes = match exempt {
+            true => Decimal::ZERO,
+            false => applications.iter().map(|application| application.taxes(today)).sum(),
+        };
+        let gross: Decimal = applications.iter().map(|application| application.value).sum();
+
+        Ok(Some(Self {
+            value: (gross - taxes).round_dp(2),
+            taxes: taxes.round_dp(2),
+            exempt,
+        }))
+    }
+}
+
+/// `None` without the indices to tell what it is worth
+async fn registered(
+    connection: &mut PgConnection,
+    asset_id: i64,
+    events: &mut [Event],
+) -> sqlx::Result<Option<Vec<Application>>> {
+    let lots = accrual::lots(events);
+    let terms = fixed_income::terms(connection, &[asset_id]).await?;
+    let Some((oldest, terms)) = lots.front().zip(terms.get(&asset_id)) else {
+        return Ok(None);
+    };
+    let indices = fixed_income::indices(connection, oldest.applied_on).await?;
+
+    Ok(lots
+        .into_iter()
+        .map(|lot| {
+            let value = terms.value(&VecDeque::from([lot]), &indices)?;
+            Some(Application { on: lot.applied_on, cost: lot.principal, value })
+        })
+        .collect())
+}
+
+/// `None` without a price, or once it paid back a part, whose cost is not known by application
+async fn treasury(
+    connection: &mut PgConnection,
+    asset_id: i64,
+    events: &[Event],
+) -> sqlx::Result<Option<Vec<Application>>> {
+    let close: Option<Decimal> = sqlx::query_scalar(
+        "select close from quote
+        join treasury_title using (asset_id)
+        where asset_id = $1
+        order by quoted_on desc
+        limit 1",
+    )
+    .bind(asset_id)
+    .fetch_optional(connection)
+    .await?;
+    let whole = !events.iter().any(|event| matches!(event.change, Change::Installment { .. }));
+    let Some(close) = close.filter(|_| whole) else {
+        return Ok(None);
+    };
+
+    // sales take the oldest units first, so what is held came from the newest purchases
+    let position = Position::from_events(events.to_vec()).unwrap_or_default();
+    let mut left = position.quantity();
+    let mut bought: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event.change {
+            Change::Buy { quantity, price, fees } => Some((event.on, quantity, price, fees)),
+            _ => None,
+        })
+        .collect();
+    bought.sort_by_key(|(on, ..)| Reverse(*on));
+
+    Ok(Some(
+        bought
+            .into_iter()
+            .map_while(|(on, quantity, price, fees)| {
+                let kept = quantity.min(left);
+                left -= kept;
+                let cost = kept * price + fees * kept / quantity;
+                (!kept.is_zero()).then_some(Application { on, cost, value: kept * close })
+            })
+            .collect(),
+    ))
 }
 
 fn restate(splits: &[Split], on: NaiveDate, amount: f64) -> f64 {

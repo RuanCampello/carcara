@@ -15,6 +15,8 @@ pub struct Quote {
     pub class: AssetClass,
     pub quoted_on: NaiveDate,
     pub close: Decimal,
+    /// how much was traded on the day, in reais
+    pub volume: Decimal,
 }
 
 /// what kind of asset a ticker is, guessed from its ISIN, board and name
@@ -52,6 +54,7 @@ const MARKET: Range<usize> = 24..27;
 const NAME: Range<usize> = 27..39;
 const CURRENCY: Range<usize> = 52..56;
 const CLOSE: Range<usize> = 108..121;
+const VOLUME: Range<usize> = 170..188;
 const PRICE_FACTOR: Range<usize> = 210..217;
 const ISIN: Range<usize> = 230..242;
 
@@ -114,6 +117,7 @@ impl Quote {
             name,
             quoted_on: NaiveDate::parse_from_str(&text(record, DATE)?, "%Y%m%d").ok()?,
             close: Decimal::new(cents, 2).checked_div(factor.into())?,
+            volume: Decimal::new(number(record, VOLUME)?, 2),
         })
     }
 }
@@ -145,13 +149,14 @@ mod tests {
     const BGIP4_WITHOUT_CLOSE: &str = "012021051802BGIP4       010BANESE      PN           R$  000000000000000000000000000000000000000000000000222400000000000000000000002224000000000228600001000000000000000100000000000000222400000000000000009999123100000010000000000000BRBGIPACNPR8200";
     const TRAILER: &str = "99COTAHIST.2026BOVESPA 2026121800000000003";
 
-    fn quote(ticker: &str, name: &str, class: AssetClass, close: &str) -> Quote {
+    fn quote(ticker: &str, name: &str, class: AssetClass, close: &str, volume: &str) -> Quote {
         Quote {
             ticker: ticker.to_owned(),
             name: name.to_owned(),
             class,
             quoted_on: "2026-12-18".parse().unwrap(),
             close: close.parse().unwrap(),
+            volume: volume.parse().unwrap(),
         }
     }
 
@@ -162,14 +167,17 @@ mod tests {
     #[test]
     fn reads_only_cash_market_closes() {
         let parsed = parse(&[HEADER, PETR4, PETR4_FRACTIONAL, TRAILER]).unwrap();
-        assert_eq!(parsed, [quote("PETR4", "PETROBRAS", AssetClass::Stock, "40.69")]);
+        assert_eq!(
+            parsed,
+            [quote("PETR4", "PETROBRAS", AssetClass::Stock, "40.69", "3593648574.00")]
+        );
     }
 
     #[test]
     fn converts_prices_quoted_per_thousand_to_a_single_unit() {
         let parsed = parse(&[FNOR11_PER_THOUSAND]).unwrap();
 
-        assert_eq!(parsed, [quote("FNOR11", "FINOR", AssetClass::Fund, "0.00075")]);
+        assert_eq!(parsed, [quote("FNOR11", "FINOR", AssetClass::Fund, "0.00075", "279.67")]);
     }
 
     #[test]
@@ -192,7 +200,7 @@ mod tests {
 
         assert_eq!(
             parse(&[&share, &receipt]).unwrap(),
-            [quote("PETR4", "PETROBRAS", AssetClass::Stock, "40.69")]
+            [quote("PETR4", "PETROBRAS", AssetClass::Stock, "40.69", "3593648574.00")]
         );
     }
 
@@ -202,7 +210,7 @@ mod tests {
 
         assert_eq!(
             parse(&[&unnamed]).unwrap(),
-            [quote("PETR4", "PETR4", AssetClass::Stock, "40.69")]
+            [quote("PETR4", "PETR4", AssetClass::Stock, "40.69", "3593648574.00")]
         );
     }
 

@@ -1,3 +1,6 @@
+pub mod companies;
+pub mod statements;
+
 use chrono::{NaiveDate, TimeDelta};
 use rust_decimal::Decimal;
 use std::{
@@ -148,7 +151,11 @@ fn text(field: &[u8]) -> Option<&str> {
     str::from_utf8(field).ok()
 }
 
-/// the files are latin-1, but nothing outside ascii is read from them
+/// the files are latin-1, whose bytes are the first characters of unicode
+fn latin(field: &[u8]) -> String {
+    field.iter().copied().map(char::from).collect()
+}
+
 fn each_record<const N: usize>(
     file: impl BufRead,
     columns: [&'static str; N],

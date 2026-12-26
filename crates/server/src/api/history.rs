@@ -216,11 +216,7 @@ impl Ledger {
         let asset_ids: Vec<_> = events.keys().copied().collect();
         let terms = fixed_income::terms(connection, &asset_ids).await?;
         let mut closes = closes(connection, &asset_ids, since).await?;
-        let month = since.with_day(1).expect("every month has a 1st");
-        let indices = Indices {
-            cdi: fixed_income::points(connection, "cdi", since).await?,
-            ipca: fixed_income::points(connection, "ipca", month).await?,
-        };
+        let indices = fixed_income::indices(connection, since).await?;
 
         let mut dates: Vec<_> = closes
             .values()

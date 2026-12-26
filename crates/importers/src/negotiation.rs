@@ -1,7 +1,7 @@
-use calamine::{Data, DataType, Reader, Xlsx, XlsxError};
+use crate::spreadsheet::{Error, Side, Spreadsheet, date, number};
+use calamine::{Data, DataType};
 use chrono::NaiveDate;
-use rust_decimal::{Decimal, prelude::FromPrimitive};
-use std::io::Cursor;
+use rust_decimal::Decimal;
 
 /// a purchase or a sale as B3 tells it to the investor, which leaves out the fees
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,22 +21,6 @@ pub struct Statement {
     pub derivatives: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    Buy,
-    Sell,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error("the file is not an xlsx spreadsheet: {0}")]
-    Spreadsheet(#[from] XlsxError),
-    #[error("the spreadsheet has no column named {0}")]
-    MissingColumn(&'static str),
-    #[error("malformed negotiation on row {row}")]
-    Malformed { row: usize },
-}
-
 const COLUMNS: [&str; 6] = [
     "Data do Negócio",
     "Tipo de Movimentação",
@@ -48,54 +32,15 @@ const COLUMNS: [&str; 6] = [
 
 /// reads the Extrato de Negociação that B3's Área do Investidor exports to Excel
 pub fn statement(file: &[u8]) -> Result<Statement, Error> {
-    let mut workbook = Xlsx::new(Cursor::new(file))?;
-    let sheet = workbook.worksheet_range_at(0).ok_or(Error::MissingColumn(COLUMNS[0]))??;
-    let mut rows = sheet.rows();
-
-    let header = rows.next().unwrap_or_default();
-    let mut positions = [0; COLUMNS.len()];
-    for (position, column) in positions.iter_mut().zip(COLUMNS) {
-        *position = header
-            .iter()
-            .position(|name| name.get_string().is_some_and(|name| name.trim() == column))
-            .ok_or(Error::MissingColumn(column))?;
-    }
-
     let mut statement = Statement { negotiations: Vec::new(), derivatives: 0 };
-    for (index, row) in rows.enumerate() {
-        if row.iter().all(Data::is_empty) {
-            continue;
-        }
-        let fields = positions.map(|position| &row[position]);
-        match Negotiation::parse(fields).ok_or(Error::Malformed { row: index + 2 })? {
+    for (row, cells) in Spreadsheet::open(file, COLUMNS)?.rows() {
+        match Negotiation::parse(cells).ok_or(Error::Malformed { row })? {
             Some(negotiation) => statement.negotiations.push(negotiation),
             None => statement.derivatives += 1,
         }
     }
 
     Ok(statement)
-}
-
-fn date(cell: &Data) -> Option<NaiveDate> {
-    match cell.get_string() {
-        Some(text) => NaiveDate::parse_from_str(text.trim(), "%d/%m/%Y").ok(),
-        None => {
-            let (year, month, day, ..) = cell.get_datetime()?.to_ymd_hms_milli();
-            NaiveDate::from_ymd_opt(year.into(), month.into(), day.into())
-        },
-    }
-}
-
-/// amounts are numbers, but text such as `R$ 1.234,56` is read too
-fn number(cell: &Data) -> Option<Decimal> {
-    match cell.get_string() {
-        Some(text) => {
-            let digits = text.trim().trim_start_matches("R$").trim();
-            Decimal::from_str_exact(&digits.replace('.', "").replace(',', ".")).ok()
-        },
-        None => Decimal::from_f64(cell.as_f64()?),
-    }
-    .map(|value| value.round_dp(8).normalize())
 }
 
 impl Negotiation {

@@ -124,9 +124,10 @@ fn accrued(
     indices: &Indices,
 ) -> Result<Vec<Worth>, Oversold> {
     let growth = terms.growth(days, indices);
-    let growth_on = |date| {
+    // money earns from the very day it is applied
+    let growth_before = |date| {
         let day = days.binary_search(&date).expect("every application is on one of the days");
-        growth[day]
+        growth[day] / terms.earned(date, indices)
     };
     let mut position = Position::default();
     let mut lots = VecDeque::<Lot>::new();
@@ -141,7 +142,7 @@ fn accrued(
             }
             let value = lots
                 .iter()
-                .map(|lot| float(lot.principal) * growth / growth_on(lot.applied_on))
+                .map(|lot| float(lot.principal) * growth / growth_before(lot.applied_on))
                 .sum();
 
             Ok(Worth { value, cost: float(position.cost()) })
@@ -150,17 +151,14 @@ fn accrued(
 }
 
 impl Terms {
-    /// what one real applied on the first day became by each of them, before taxes
-    /// stands still where the indices are missing
+    /// what one real applied on the first day became by the end of each of them, before taxes
     pub fn growth(&self, days: &[NaiveDate], indices: &Indices) -> Vec<f64> {
-        let known = indices.cdi.last().and_then(|point| point.on.succ_opt());
-        let end = known.map_or(NaiveDate::MIN, |known| known.min(self.matures_on));
         let mut growth = 1.0;
 
         days.iter()
             .scan(days.first().copied(), |next, &day| {
-                while let Some(date) = next.filter(|&date| date < day.min(end)) {
-                    growth *= self.daily(date, indices);
+                while let Some(date) = next.filter(|&date| date <= day) {
+                    growth *= self.earned(date, indices);
                     *next = date.succ_opt();
                 }
                 Some(growth)
@@ -168,7 +166,16 @@ impl Terms {
             .collect()
     }
 
-    /// how much is earned from a date to the next
+    /// how much is earned from a date to the next, nothing where the indices are missing
+    fn earned(&self, date: NaiveDate, indices: &Indices) -> f64 {
+        let known = indices.cdi.last().is_some_and(|last| date <= last.on);
+        if known && date < self.matures_on {
+            self.daily(date, indices)
+        } else {
+            1.0
+        }
+    }
+
     fn daily(&self, date: NaiveDate, Indices { cdi, ipca }: &Indices) -> f64 {
         let business_day = cdi.binary_search_by_key(&date, |point| point.on);
         let yearly = |rate| (1.0 + float(rate) / 100.0).powf(1.0 / 252.0);
@@ -260,7 +267,7 @@ mod tests {
             cdi: points(&[("2026-12-14", "0.05"), ("2026-12-15", "0.04"), ("2026-12-16", "0.03")]),
             ipca: points(&[("2026-10-01", "1"), ("2026-11-01", "0.5")]),
         };
-        let days = ["2026-11-16", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"].map(date);
+        let days = ["2026-11-16", "2026-12-14", "2026-12-15", "2026-12-16"].map(date);
         let events = [
             buy("2026-11-16", "1000", "1"),
             buy("2026-12-15", "500", "1"),

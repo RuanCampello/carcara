@@ -35,6 +35,6 @@ jobs:
         run: |
           target/release/carcara-server update 2>&1 | sed -nE '
             /^(quotes|new tickers|cdi and ipca|b3 indices|ipca numbers|tesouro|crypto|error): /p
-            s/^(issuers|funds): .*/\1: failed/p'
+            s/^(companies|issuers|funds): .*/\1: failed/p'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}

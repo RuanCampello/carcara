@@ -1,0 +1,165 @@
+ABEV;3T26;region;Brasil;12352737
+ABEV;3T26;region;América Latina Sul;4037528
+ABEV;3T26;region;América Central e Caribe;2565666
+ABEV;3T26;region;Canadá;2638639
+ABEV;9M26;region;Brasil;37458940
+ABEV;9M26;region;América Latina Sul;12299787
+ABEV;9M26;region;América Central e Caribe;7128390
+ABEV;9M26;region;Canadá;7320852
+ABEV;2025;region;Brasil;49030761
+ABEV;2025;region;América Latina Sul;17988277
+ABEV;2025;region;América Central e Caribe;10963880
+ABEV;2025;region;Canadá;10259549
+ABEV;2024;region;Brasil;48605308
+ABEV;2024;region;América Latina Sul;19829704
+ABEV;2024;region;América Central e Caribe;11023723
+ABEV;2024;region;Canadá;9993934
+ABEV;2023;region;Brasil;46361757
+ABEV;2023;region;América Latina Sul;13797167
+ABEV;2023;region;América Central e Caribe;10044762
+ABEV;2023;region;Canadá;9533170
+ABEV;2022;region;Brasil;42635691
+ABEV;2022;region;América Latina Sul;17371203
+ABEV;2022;region;América Central e Caribe;9440269
+ABEV;2022;region;Canadá;10261664
+BBAS;9M26;business;Bancário;267232811
+BBAS;9M26;business;Seguros, previdência e capitalização;9258151
+BBAS;9M26;business;Gestão de recursos;3750836
+BBAS;9M26;business;Meios de pagamento;1334473
+BBAS;9M26;business;Investimentos;786152
+BBAS;9M26;business;Outros;6534073
+BBAS;9M26;business;Entre os negócios;-4723960
+BBAS;9M26;region;Brasil;271288873
+BBAS;9M26;region;Exterior;12883663
+CMIG;3T26;business;Distribuição;7891887
+CMIG;3T26;business;Comercialização;2041913
+CMIG;3T26;business;Geração;729620
+CMIG;3T26;business;Gás;496390
+CMIG;3T26;business;Transmissão;446898
+CMIG;3T26;business;Participações;46679
+CMIG;3T26;business;Entre os negócios;-490028
+CMIG;9M26;business;Distribuição;22998901
+CMIG;9M26;business;Comercialização;6172330
+CMIG;9M26;business;Geração;2459391
+CMIG;9M26;business;Gás;1489034
+CMIG;9M26;business;Transmissão;1291138
+CMIG;9M26;business;Participações;127594
+CMIG;9M26;business;Entre os negócios;-1756248
+EQTL;3T26;business;Distribuição;12548807
+EQTL;3T26;business;Geração;441341
+EQTL;3T26;business;Serviços e comercialização;666822
+EQTL;3T26;business;Saneamento;45636
+EQTL;3T26;business;Entre os negócios;-58438
+EQTL;9M26;business;Distribuição;37345190
+EQTL;9M26;business;Geração;1062976
+EQTL;9M26;business;Serviços e comercialização;1784156
+EQTL;9M26;business;Saneamento;126770
+EQTL;9M26;business;Entre os negócios;-186050
+EQTL;9M26;region;Maranhão;5696712
+EQTL;9M26;region;Pará;9335028
+EQTL;9M26;region;Piauí;3276121
+EQTL;9M26;region;Alagoas;2827003
+EQTL;9M26;region;Rio Grande do Sul;5114698
+EQTL;9M26;region;Goiás;9596800
+EQTL;9M26;region;Amapá;1498828
+EQTL;9M26;region;Outros negócios;2787852
+EQTL;2025;business;Distribuição;47840268
+EQTL;2025;business;Geração;1501453
+EQTL;2025;business;Serviços e comercialização;2842168
+EQTL;2025;business;Saneamento;206367
+EQTL;2025;business;Entre os negócios;-316452
+EQTL;2025;region;Maranhão;6976919
+EQTL;2025;region;Pará;12223744
+EQTL;2025;region;Piauí;4414531
+EQTL;2025;region;Alagoas;3461962
+EQTL;2025;region;Rio Grande do Sul;6237147
+EQTL;2025;region;Goiás;12711891
+EQTL;2025;region;Amapá;1814074
+EQTL;2025;region;Outros negócios;4233536
+EQTL;2024;business;Distribuição;41643354
+EQTL;2024;business;Geração;1204621
+EQTL;2024;business;Serviços e comercialização;954736
+EQTL;2024;business;Saneamento;246590
+EQTL;2024;business;Entre os negócios;-288548
+EQTL;2024;region;Maranhão;6212072
+EQTL;2024;region;Pará;10861897
+EQTL;2024;region;Piauí;3679591
+EQTL;2024;region;Alagoas;3109736
+EQTL;2024;region;Rio Grande do Sul;5339988
+EQTL;2024;region;Goiás;10855406
+EQTL;2024;region;Amapá;1584664
+EQTL;2024;region;Outros negócios;2117399
+EQTL;2023;business;Distribuição;37994132
+EQTL;2023;business;Transmissão;1603922
+EQTL;2023;business;Geração;1027962
+EQTL;2023;business;Serviços e comercialização;442230
+EQTL;2023;business;Saneamento;150151
+EQTL;2023;business;Entre os negócios;-233320
+EQTL;2023;region;Maranhão;5669353
+EQTL;2023;region;Pará;10378384
+EQTL;2023;region;Piauí;3458827
+EQTL;2023;region;Alagoas;3062974
+EQTL;2023;region;Rio Grande do Sul;4792835
+EQTL;2023;region;Goiás;9213201
+EQTL;2023;region;Amapá;1418558
+EQTL;2023;region;Outros negócios;2990945
+PETR;3T26;business;Diesel;55040000
+PETR;3T26;business;Petróleo;48889000
+PETR;3T26;business;Gasolina;16005000
+PETR;3T26;business;Óleo combustível;11137000
+PETR;3T26;business;Querosene de aviação;9119000
+PETR;3T26;business;GLP;4724000
+PETR;3T26;business;Gás natural;4714000
+PETR;3T26;business;Nafta;2936000
+PETR;3T26;business;Subvenções de gasolina e GLP;1769000
+PETR;3T26;business;Energia elétrica;1549000
+PETR;3T26;business;Renováveis e nitrogenados;920000
+PETR;3T26;business;Outros derivados e produtos;9758000
+PETR;3T26;business;Serviços e outros;1455000
+PETR;3T26;business;Vendas no exterior;1338000
+PETR;3T26;region;Brasil;111486000
+PETR;3T26;region;China;11175000
+PETR;3T26;region;Singapura;13034000
+PETR;3T26;region;Outros da Ásia;9154000
+PETR;3T26;region;Europa;10277000
+PETR;3T26;region;Estados Unidos;5280000
+PETR;3T26;region;Outros das Américas;7074000
+PETR;3T26;region;Outros;1873000
+PETR;9M26;business;Diesel;139144000
+PETR;9M26;business;Petróleo;142967000
+PETR;9M26;business;Gasolina;46587000
+PETR;9M26;business;Óleo combustível;30637000
+PETR;9M26;business;Querosene de aviação;24866000
+PETR;9M26;business;GLP;13847000
+PETR;9M26;business;Gás natural;13347000
+PETR;9M26;business;Nafta;9370000
+PETR;9M26;business;Subvenções de gasolina e GLP;2669000
+PETR;9M26;business;Energia elétrica;4651000
+PETR;9M26;business;Renováveis e nitrogenados;2127000
+PETR;9M26;business;Outros derivados e produtos;24203000
+PETR;9M26;business;Serviços e outros;4381000
+PETR;9M26;business;Vendas no exterior;3773000
+PETR;9M26;region;Brasil;298496000
+PETR;9M26;region;China;55698000
+PETR;9M26;region;Singapura;24807000
+PETR;9M26;region;Outros da Ásia;30572000
+PETR;9M26;region;Europa;21131000
+PETR;9M26;region;Estados Unidos;8937000
+PETR;9M26;region;Outros das Américas;19199000
+PETR;9M26;region;Outros;3729000
+WEGE;3T26;business;Eletroeletrônicos;5381798
+WEGE;3T26;business;Geração e transmissão;4191178
+WEGE;3T26;business;Motores comerciais;828721
+WEGE;3T26;business;Tintas e vernizes;459112
+WEGE;3T26;region;Brasil;4073420
+WEGE;3T26;region;América do Norte;3713792
+WEGE;3T26;region;Europa;1418080
+WEGE;3T26;region;Ásia-Pacífico;795987
+WEGE;3T26;region;América do Sul e Central;499432
+WEGE;3T26;region;África;360098
+WEGE;9M26;region;Exterior;18854239
+WEGE;9M26;region;Brasil;11618438
+WEGE;2025;region;Exterior;24299630
+WEGE;2025;region;Brasil;16504480
+WEGE;2024;region;Exterior;21646308
+WEGE;2024;region;Brasil;16340633

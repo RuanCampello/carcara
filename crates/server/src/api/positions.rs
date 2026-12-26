@@ -5,6 +5,7 @@ use super::{
 };
 use axum::{Json, extract::State};
 use carcara_core::position::Position;
+use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Serialize;
 use std::{collections::BTreeMap, sync::Arc};
@@ -21,6 +22,8 @@ pub struct Holding {
     last_close: Option<Close>,
     value: Option<Decimal>,
     gain: Option<Decimal>,
+    /// the day of the prices or indices behind the value
+    valued_on: Option<NaiveDate>,
 }
 
 pub const DECIMALS: u32 = 8;
@@ -57,6 +60,10 @@ pub async fn list(State(app): State<App>, api: Api) -> Result<Json<Vec<Holding>>
     .bind(held.keys().copied().collect::<Vec<_>>())
     .fetch_all(&mut *connection)
     .await?;
+    let accrued_on: Option<NaiveDate> =
+        sqlx::query_scalar("select max(point_on) from index_point where code = 'cdi'")
+            .fetch_one(&mut *connection)
+            .await?;
 
     // the prices may take a while, and the other requests may need the connection
     drop(connection);
@@ -67,7 +74,7 @@ pub async fn list(State(app): State<App>, api: Api) -> Result<Json<Vec<Holding>>
 
     let holdings = assets.into_iter().map(|quoted| {
         let position = held[&quoted.asset.id];
-        let accrued = accrued.get(&quoted.asset.id).copied();
+        let accrued = accrued.get(&quoted.asset.id).copied().zip(accrued_on);
         let live = quoted.asset.coin().and_then(|coin| prices.get(coin)).copied();
         Holding::new(position, quoted, live, accrued)
     });
@@ -80,11 +87,13 @@ impl Holding {
         position: Position,
         quoted: QuotedAsset,
         live: Option<Decimal>,
-        accrued: Option<Decimal>,
+        accrued: Option<(Decimal, NaiveDate)>,
     ) -> Self {
         let tidy = |value: Decimal| value.round_dp(DECIMALS).normalize();
         let last_close = live.map(Close::live).or_else(|| quoted.last_close());
-        let value = accrued.or_else(|| last_close.map(|close| close.price * position.quantity()));
+        let (value, valued_on) = accrued
+            .or_else(|| last_close.map(|close| (close.price * position.quantity(), close.on)))
+            .unzip();
 
         Self {
             asset: quoted.asset,
@@ -94,6 +103,7 @@ impl Holding {
             last_close,
             value: value.map(tidy),
             gain: value.map(|value| tidy(value - position.cost())),
+            valued_on,
         }
     }
 }

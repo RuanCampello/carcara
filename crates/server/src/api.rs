@@ -1,6 +1,7 @@
 mod account;
 mod assets;
 mod attempts;
+mod companies;
 mod corporate_events;
 mod details;
 mod export;
@@ -9,9 +10,11 @@ mod history;
 mod imports;
 mod income;
 mod maturities;
+mod movements;
 mod oauth;
 mod positions;
 mod restore;
+mod revenues;
 mod scores;
 mod targets;
 mod trades;
@@ -26,7 +29,7 @@ use axum::{
     routing::{get, post, put},
 };
 use carcara_core::position::Oversold;
-use carcara_importers::negotiation;
+use carcara_importers::spreadsheet;
 pub use oauth::{Oauth, Provider, Registration};
 use serde_json::json;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -77,7 +80,9 @@ enum Error {
     #[error("criterion {0} does not exist, or not for this asset")]
     UnknownCriterion(i64),
     #[error(transparent)]
-    UnreadableStatement(#[from] negotiation::Error),
+    UnreadableStatement(#[from] spreadsheet::Error),
+    #[error("these are not answers about titles: {0}")]
+    UnreadableAnswers(#[source] serde_json::Error),
     #[error("this is not a backup of carcará: {0}")]
     UnreadableBackup(#[source] serde_json::Error),
     #[error("asset {0} does not exist")]
@@ -86,6 +91,8 @@ enum Error {
     InvalidDetails(#[from] corporate_events::InvalidDetails),
     #[error("corporate event {0} does not exist, or not for the user's assets")]
     UnknownCorporateEvent(i64),
+    #[error("there is no stock `{0}`")]
+    UnknownStock(String),
     #[error("trade {0} does not exist")]
     UnknownTrade(i64),
     #[error(transparent)]
@@ -119,6 +126,8 @@ pub async fn router(pool: PgPool, open: bool, oauth: Oauth) -> sqlx::Result<Rout
         .route("/api/trades", get(trades::list).post(trades::create))
         .route("/api/trades/{id}", put(trades::update).delete(trades::delete))
         .route("/api/trades/batch", post(trades::create_all))
+        .route("/api/companies", get(companies::compare))
+        .route("/api/companies/{ticker}", get(companies::show))
         .route("/api/corporate-events", get(corporate_events::list))
         .route("/api/corporate-events/{id}", put(corporate_events::update))
         .route(
@@ -181,6 +190,7 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, message) = match self {
             Self::UnknownTrade(_)
+            | Self::UnknownStock(_)
             | Self::UnknownCriterion(_)
             | Self::UnknownCorporateEvent(_)
             | Self::UnknownProvider => (StatusCode::NOT_FOUND, self.to_string()),
@@ -195,6 +205,7 @@ impl IntoResponse for Error {
             | Self::InvalidCriterion(_)
             | Self::InvalidDetails(_)
             | Self::UnreadableStatement(_)
+            | Self::UnreadableAnswers(_)
             | Self::UnreadableBackup(_)
             | Self::UnknownAsset(_)
             | Self::Oversold(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
@@ -360,12 +371,12 @@ mod tests {
                     "asset": { "id": petr4, "ticker": "PETR4", "name": "PETROBRAS", "class": "stock", "product": null },
                     "quantity": "150", "average_price": "5.025", "cost": "753.75",
                     "last_close": { "price": "6.5", "on": "2026-03-03" },
-                    "value": "975", "gain": "221.25",
+                    "value": "975", "gain": "221.25", "valued_on": "2026-03-03",
                 },
                 {
                     "asset": { "id": cdb, "ticker": null, "name": "CDB Itaú 104,5% CDI", "class": "fixed_post", "product": "cdb" },
                     "quantity": "451.5", "average_price": "1", "cost": "451.5",
-                    "last_close": null, "value": null, "gain": null,
+                    "last_close": null, "value": null, "gain": null, "valued_on": null,
                 },
             ])
         );
@@ -906,6 +917,21 @@ mod tests {
                 ["CDB Itaú IPCA + 6%", "1000", "1006.01088232", "6.01088232"],
             ])
         );
+
+        for held in positions.as_array().unwrap() {
+            assert_eq!(held["valued_on"], "2026-12-16");
+            let uri = format!("/api/positions/{}", held["asset"]["id"]);
+            let details = fetch(&router, &uri).await;
+            let number = |value: &Value| value.as_str().unwrap().parse::<f64>().unwrap();
+            let value = number(&held["value"]);
+
+            let last = details["history"].as_array().unwrap().last().unwrap();
+            assert!((last["value"].as_f64().unwrap() - value).abs() < 1e-3, "{last} {value}");
+            let redemption = &details["redemption"];
+            let gross = number(&redemption["value"]) + number(&redemption["taxes"]);
+            assert!((gross - value).abs() < 0.011, "{redemption} {value}");
+            assert!(number(&redemption["taxes"]) > 0.0, "{redemption}");
+        }
     }
 
     #[sqlx::test(migrations = "../../migrations")]
@@ -1146,8 +1172,8 @@ mod tests {
         assert_eq!(
             json!(rounded),
             json!([
-                ["2026-01-05", 1000.0, 800.0, 800.0, 1.25, 1.0, 1.0, null],
-                ["2026-01-06", 1100.0, 800.0, 0.0, 1.375, 1.0005, 1.1, null],
+                ["2026-01-05", 1000.0, 800.0, 800.0, 1.25, 1.0005, 1.0, null],
+                ["2026-01-06", 1100.0, 800.0, 0.0, 1.375, 1.001, 1.1, null],
                 ["2026-01-07", 1000.0, 800.0, -100.0, 1.375, 1.001, 1.1, null],
             ])
         );
@@ -1306,8 +1332,10 @@ mod tests {
         let typed = json!({ "asset_id": itsa4, "side": "buy", "traded_on": "2026-01-05",
             "quantity": "10", "price": "12", "fees": "0.5" });
         trade(&router, typed).await;
-        let expected = json!({ "added": 3, "known": 1, "derivatives": 0, "earlier_sales": 1,
-            "unknown_tickers": ["PETR1"], "uncovered_tickers": ["PETR4"] });
+        let expected = json!({ "added": 3, "known": 1, "derivatives": 0, "listed": 0,
+            "since": "2026-01-02", "earlier_sales": 1, "earlier": ["ITSA4"],
+            "unknown_tickers": ["PETR1"], "uncovered_tickers": ["PETR4"], "typed": [],
+            "unrecognised": [], "titles": [] });
 
         assert_eq!(import(true).await, expected);
         assert_eq!(quantity().await, "10");
@@ -1330,6 +1358,137 @@ mod tests {
 
         let garbage = Request::post("/api/imports?filename=a.xlsx").body("a".into()).unwrap();
         assert_eq!(send(&router, garbage).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn imports_fixed_income_once_the_user_tells_what_it_pays(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let treasury: i64 = sqlx::query_scalar(
+            "with title as (
+                insert into asset (class, name) values ('fixed_pre', 'Tesouro Prefixado 2032')
+                returning id
+            ), dated as (
+                insert into treasury_title select id, 'fixed', '2032-01-01' from title
+            )
+            select id from title",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mut workbook = rust_xlsxwriter::Workbook::new();
+        let sheet = workbook.add_worksheet();
+        let header = [
+            "Entrada/Saída",
+            "Data",
+            "Movimentação",
+            "Produto",
+            "Instituição",
+            "Quantidade",
+            "Preço unitário",
+            "Valor da Operação",
+        ];
+        sheet.write_row(0, 0, header).unwrap();
+        for (row, (direction, on, kind, product, numbers)) in (1..).zip([
+            (
+                "Debito",
+                "12/01/2026",
+                "RESGATE ANTECIPADO/",
+                "CDB - NEW - B",
+                [10000.0, 0.0101, 101.0],
+            ),
+            (
+                "Debito",
+                "12/01/2026",
+                "RESGATE ANTECIPADO/",
+                "CDB - OLD - B",
+                [500.0, 0.0101, 5.05],
+            ),
+            (
+                "Debito",
+                "09/01/2026",
+                "COMPRA / VENDA",
+                "LCA - LCA1 - C",
+                [3.0, 107.2125, 321.64],
+            ),
+            (
+                "Credito",
+                "08/01/2026",
+                "COMPRA / VENDA",
+                "LCA - LCA1",
+                [20.0, 107.1215, 2142.43],
+            ),
+            (
+                "Credito",
+                "07/01/2026",
+                "Compra",
+                "Tesouro Prefixado 2032",
+                [0.25, 521.46, 130.37],
+            ),
+            ("Credito", "06/01/2026", "APLICAÇÃO", "CDB - NEW", [30000.0, 0.01, 300.0]),
+            (
+                "Credito",
+                "05/01/2026",
+                "Transferência - Liquidação",
+                "ITSA4 - ITAUSA",
+                [1.0, 12.0, 12.0],
+            ),
+        ]) {
+            sheet
+                .write_row(row, 0, [direction, on, kind, product, "BANCO"])
+                .unwrap()
+                .write_row(row, 5, numbers)
+                .unwrap();
+        }
+        let file = workbook.save_to_buffer().unwrap();
+        let import = async |preview: bool, titles: &str| {
+            let uri = format!("/api/imports?filename=m.xlsx&preview={preview}&titles={titles}");
+            send(&router, Request::post(uri).body(file.clone().into()).unwrap()).await
+        };
+
+        // already typed by hand, which tells what is the title of that code
+        let lca = json!({ "product": "lca", "issuer": "Inter", "yield": "cdi_percent",
+            "rate": "90", "matures_on": "2030-01-08", "liquidity_days": 0,
+            "applied_on": "2026-01-08", "amount": "2142.43" });
+        send_json(&router, Method::POST, "/api/fixed-income", lca).await;
+
+        let (status, report) = import(true, "[]").await;
+        assert_eq!(status, StatusCode::OK, "{report}");
+        assert_eq!(
+            report["titles"],
+            json!([{ "code": "NEW", "product": "cdb", "issuer": "BANCO",
+                "applied_on": "2026-01-06", "amount": "300" }])
+        );
+        assert_eq!(
+            (&report["added"], &report["known"], &report["listed"], &report["earlier"]),
+            (&json!(2), &json!(1), &json!(1), &json!(["CDB OLD"]))
+        );
+
+        let answers =
+            "[%7B%22code%22:%22NEW%22,%22issuer%22:%22Inter%22,%22yield%22:%22cdi_percent%22,\
+            %22rate%22:%22100%22,%22matures_on%22:%222028-01-06%22,%22liquidity_days%22:0%7D]"
+                .replace([' ', '\n'], "");
+        let (status, report) = import(false, &answers).await;
+        assert_eq!(status, StatusCode::OK, "{report}");
+        assert_eq!((&report["added"], &report["titles"]), (&json!(4), &json!([])));
+
+        let trades = fetch(&router, "/api/trades").await;
+        let trade = |name: &str, side: &str| {
+            let found = trades
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|trade| trade["asset"]["name"] == name && trade["side"] == side);
+            let trade = found.unwrap_or_else(|| panic!("no {side} of {name} in {trades}"));
+            (trade["quantity"].clone(), trade["price"].clone())
+        };
+        assert_eq!(trade("CDB Inter 100% CDI", "sell"), (json!("100"), json!("1.01")));
+        assert_eq!(trade("LCA Inter 90% CDI", "sell").0, "321.36");
+        assert_eq!(trade("Tesouro Prefixado 2032", "buy").0, "0.25");
+        assert!(trades.as_array().unwrap().iter().any(|trade| trade["asset"]["id"] == treasury));
+
+        let (_, again) = import(false, "[]").await;
+        assert_eq!((&again["added"], &again["known"]), (&json!(0), &json!(5)));
+        assert_eq!(import(false, "nonsense").await.0, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[sqlx::test(migrations = "../../migrations")]
@@ -1685,5 +1844,96 @@ mod tests {
             .0;
         assert_eq!(created, StatusCode::NO_CONTENT);
         assert_eq!(unlink(&first).await, StatusCode::NO_CONTENT);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn tells_all_about_a_stock(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let weg = asset(&pool, "WEGE3", "WEG").await;
+        let taurus = asset(&pool, "TASA4", "TAURUS ARMAS").await;
+        for (id, ratio) in [(weg, 1), (taurus, 2)] {
+            sqlx::query(
+                "insert into quote (asset_id, quoted_on, close, volume)
+                values ($1, '2024-12-30', 20, null), ($1, '2025-12-30', 10 * $2, null),
+                    ($1, current_date - 3, 12, 1000), ($1, current_date - 2, 15, 3000)",
+            )
+            .bind(id)
+            .bind(ratio)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::raw_sql(
+            "insert into company (code, cnpj, cvm_code, name, subsector) values
+                ('WEGE', '1', 1, 'WEG', 'Máquinas'), ('TASA', '2', 2, 'TAURUS', 'Máquinas');
+            insert into issuer (code, checked_at, has_old_payouts) values ('WEGE', now(), true);
+            insert into statement
+            select code, ends_on, starts_on, false, profit * 10, profit * 4, profit * 2, profit,
+                0, 0, 0, 2000, 900, 600, 100, 300, 1000, 100, 0
+            from (values ('WEGE'), ('TASA')) companies (code)
+            cross join (values
+                (date '2024-01-01', date '2024-12-31', 80),
+                (date '2025-01-01', date '2025-03-31', 20),
+                (date '2025-01-01', date '2025-12-31', 100),
+                (date '2026-01-01', date '2026-03-31', 45)
+            ) periods (starts_on, ends_on, profit);
+            insert into shareholder values ('WEGE', 'WPA', 50.1);
+            insert into company_document values ('WEGE', 'https://example.com', '2026-12-15', 'JCP')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        // two for one after the last report, so each share is half of what it was
+        sqlx::query(
+            "insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
+            values ($1, 'split', current_date - 3, 2, 1)",
+        )
+        .bind(weg)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into payout (asset_id, kind, record_date, pay_date, per_unit)
+            values ($1, 'dividend', '2025-06-10', '2025-06-20', 2)",
+        )
+        .bind(weg)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let page = fetch(&router, "/api/companies/wege3").await;
+        assert_eq!(page["about"]["shareholders"], json!([{ "name": "WPA", "percent": 50.1 }]));
+        assert_eq!(page["about"]["shares"], json!(200.0));
+        assert_eq!(page["liquidity"], json!(2000.0));
+        assert_eq!(page["days"][0]["price"], json!(10.0));
+
+        // 200 shares at 15 over 100 + 45 - 20 of profit
+        let now = &page["periods"][0];
+        assert_eq!(now["year"], Value::Null);
+        assert_eq!(now["profit"], json!(125.0));
+        assert_eq!(now["indicators"]["price_to_earnings"], json!(24.0));
+        let last = &page["periods"][1];
+        assert_eq!(last["year"], json!(2025));
+        // a hundred shares at ten, each now two of five
+        assert_eq!(last["indicators"]["price_to_earnings"], json!(10.0));
+        assert_eq!(last["indicators"]["earnings_per_unit"], json!(0.5));
+        assert_eq!(last["indicators"]["dividend_yield"], json!(0.2));
+        assert_eq!(last["indicators"]["payout"], json!(2.0));
+        assert_eq!(page["trailing"][0]["profit"], json!(125.0));
+
+        let peers = page["peers"].as_array().unwrap();
+        assert_eq!(peers.len(), 2);
+        assert_eq!(peers[0]["ticker"], json!("WEGE3"));
+        assert_eq!(peers[1]["value"], json!(1500.0));
+        let found = fetch(&router, "/api/companies?tickers=tasa4,NADA3").await;
+        assert_eq!(found, json!([peers[1]]));
+
+        // nobody asked b3 about it yet
+        let other = fetch(&router, "/api/companies/TASA4").await;
+        assert_eq!(other["payouts_known"], json!(false));
+        assert_eq!(other["periods"][0]["indicators"]["dividend_yield"], Value::Null);
+
+        let unknown = Request::get("/api/companies/XXXX3").body(Body::empty()).unwrap();
+        assert_eq!(send(&router, unknown).await.0, StatusCode::NOT_FOUND);
     }
 }

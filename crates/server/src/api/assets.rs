@@ -19,7 +19,7 @@ pub struct Asset {
 }
 
 /// fixed income that each user registers, as opposed to what trades at B3
-#[derive(Clone, Copy, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum Product {
@@ -43,7 +43,7 @@ pub struct QuotedAsset {
 #[derive(Clone, Copy, Serialize)]
 pub struct Close {
     pub price: Decimal,
-    on: NaiveDate,
+    pub on: NaiveDate,
 }
 
 /// one search result, `matches` counts every result of its class, shown or not

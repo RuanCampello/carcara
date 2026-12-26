@@ -5,7 +5,7 @@ use carcara_core::{
     position::{Change, Event, Position},
     treasury::{Kind, Title},
 };
-use carcara_importers::negotiation::{self, Negotiation};
+use carcara_importers::{negotiation::Negotiation, spreadsheet};
 use chrono::{NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,7 @@ struct Maturity {
     kind: Option<String>,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "trade_side", rename_all = "snake_case")]
 pub enum Side {
@@ -299,10 +299,7 @@ impl Trade {
     pub fn negotiated(asset_id: i64, negotiation: &Negotiation) -> Self {
         Self {
             asset_id,
-            side: match negotiation.side {
-                negotiation::Side::Buy => Side::Buy,
-                negotiation::Side::Sell => Side::Sell,
-            },
+            side: negotiation.side.into(),
             traded_on: negotiation.on,
             quantity: negotiation.quantity,
             price: negotiation.price,
@@ -313,10 +310,7 @@ impl Trade {
     /// the same for equal trades, whatever their fees
     pub fn describe(&self) -> String {
         let Self { asset_id, traded_on, quantity, price, .. } = self;
-        let side = match self.side {
-            Side::Buy => "buy",
-            Side::Sell => "sell",
-        };
+        let side = self.side.name();
 
         format!("{asset_id} {traded_on} {side} {} {}", quantity.normalize(), price.normalize())
     }
@@ -445,6 +439,24 @@ impl Maturity {
             let last = events.iter().map(|event| event.on).max();
             let on = last.map_or(matures_on, |last| last.max(matures_on));
             events.push(Event { on, change: Change::Mature });
+        }
+    }
+}
+
+impl Side {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Buy => "buy",
+            Self::Sell => "sell",
+        }
+    }
+}
+
+impl From<spreadsheet::Side> for Side {
+    fn from(side: spreadsheet::Side) -> Self {
+        match side {
+            spreadsheet::Side::Buy => Self::Buy,
+            spreadsheet::Side::Sell => Self::Sell,
         }
     }
 }
