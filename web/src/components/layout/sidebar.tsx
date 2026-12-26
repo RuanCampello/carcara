@@ -25,7 +25,8 @@ const items = [
 export function Sidebar() {
   const { pathname } = useLocation();
   // the one just clicked, even before it loads
-  const shown = useNavigation().location?.pathname ?? pathname;
+  const next = useNavigation().location?.pathname ?? pathname;
+  const shown = next.startsWith("/stocks/") ? "/positions" : next;
 
   return (
     // on a phone it is a menu, opened from the header

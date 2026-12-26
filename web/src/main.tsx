@@ -17,6 +17,7 @@ import * as login from "./routes/login";
 import * as preferences from "./routes/preferences";
 import * as positions from "./routes/positions";
 import * as scores from "./routes/scores";
+import * as stock from "./routes/stock";
 import * as transactions from "./routes/transactions";
 import { keepLoad, refreshKept } from "./lib/kept-loads";
 import "./styles/index.css";
@@ -25,6 +26,10 @@ import "./styles/index.css";
 function keptScreen(path: string, screen: { loader: LoaderFunction }) {
   return { path, ...screen, loader: keepLoad(path, screen.loader) };
 }
+
+/** each stock is a screen of its own */
+const loadStock: LoaderFunction = (args) =>
+  keepLoad(new URL(args.request.url).pathname, stock.loader)(args, undefined);
 
 const router = createBrowserRouter([
   { path: "/login", HydrateFallback: () => null, ErrorBoundary: Unreachable, ...login },
@@ -42,6 +47,7 @@ const router = createBrowserRouter([
       keptScreen("/analysis", analysis),
       keptScreen("/scores", scores),
       keptScreen("/transactions", transactions),
+      { path: "/stocks/:ticker", ...stock, loader: loadStock },
       { path: "/preferences", ...preferences },
       { path: "*", element: <p className="text-secondary">Esta tela ainda não existe.</p> },
     ],

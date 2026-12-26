@@ -55,9 +55,19 @@ const screens: Record<string, { title: string; body: ReactNode }> = {
   "/transactions": { title: "Lançamentos", body: <Rows /> },
 };
 
+const stock = (
+  <>
+    <Card className="h-17" />
+    <Columns className="xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" heights={["h-95", "h-95"]} />
+    <Columns className="xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]" heights={["h-90", "h-90"]} />
+    <Columns className="xl:grid-cols-3" heights={["h-75", "h-75", "h-75"]} />
+  </>
+);
+
 /** the outline of a screen that is still loading */
 export function ScreenSkeleton({ path }: { path: string }) {
-  const screen = screens[path];
+  const ticker = path.match(/^\/stocks\/([^/]+)/)?.[1];
+  const screen = ticker ? { title: ticker, body: stock } : screens[path];
   if (!screen) return null;
 
   return (
