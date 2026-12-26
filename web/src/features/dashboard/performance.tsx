@@ -1,15 +1,11 @@
 import { useState } from "react";
 import { ChartDot, ChartTooltip, Gridlines, TooltipRow } from "@/components/chart";
 import { Choices } from "@/components/fields";
-import { formatExactChange, formatDate, formatWholeShare, months } from "@/lib/format";
+import { formatExactChange, formatDate, formatWholeShare } from "@/lib/format";
 import { nearestPoint } from "@/lib/pointer";
 import { depthOn, ticksFor } from "@/lib/ticks";
 import type { Benchmark, Snapshot } from "./api";
-import { startOf } from "./returns";
-
-const periods = { "1": "1M", "3": "3M", "6": "6M", "12": "1A", "24": "2A", all: "Tudo" };
-
-type Span = keyof typeof periods;
+import { sliceSpan, spanLabel, spans, type Span } from "./span";
 
 type Series = "growth" | Benchmark;
 
@@ -77,7 +73,7 @@ export function Performance({
         <h2 className="text-section">Rentabilidade</h2>
         <Choices
           legend="Período"
-          options={periods}
+          options={spans}
           value={span}
           onChange={(span) => {
             setSpan(span);
@@ -173,7 +169,7 @@ export function Performance({
               style={{ left: `${place * 100}%`, translate: `${place * -100}%` }}
               className="absolute top-full pt-2 whitespace-nowrap"
             >
-              {dateLabel(points[Math.round(place * (points.length - 1))].on, span)}
+              {spanLabel(points[Math.round(place * (points.length - 1))].on, span)}
             </span>
           ))}
         </div>
@@ -192,11 +188,11 @@ export function Performance({
 
 /** starts at the last day before the span, whose close is what the span grew from */
 function rebase(history: Snapshot[], span: Span): Point[] {
-  const first = span === "all" ? 0 : Math.max(startOf(history, Number(span)), 0);
+  const { before, days } = sliceSpan(history, span);
   // the first day already grew, since something was bought during it
-  const base = first === 0 ? { ...history[0], growth: 1 } : history[first];
+  const base = before ?? { ...history[0], growth: 1, cdi: 1 };
   const since = (day: Snapshot, series: Series) => (day[series] ?? 1) / (base[series] ?? 1) - 1;
-  return history.slice(first).map((day) => ({
+  return (before ? [before, ...days] : days).map((day) => ({
     on: day.on,
     growth: since(day, "growth"),
     cdi: since(day, "cdi"),
@@ -204,10 +200,4 @@ function rebase(history: Snapshot[], span: Span): Point[] {
     idiv: since(day, "idiv"),
     ifix: since(day, "ifix"),
   }));
-}
-
-function dateLabel(date: string, span: Span) {
-  const [year, month, day] = date.split("-");
-  const name = months[Number(month) - 1];
-  return span === "1" || span === "3" ? `${Number(day)} ${name}` : `${name} ${year.slice(2)}`;
 }

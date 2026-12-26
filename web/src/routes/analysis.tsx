@@ -5,6 +5,7 @@ import { RiskTable, Scoreboard } from "@/features/analysis/comparison";
 import { Contributions } from "@/features/analysis/contributions";
 import { Falls } from "@/features/analysis/falls";
 import { benchmarksOf, curvesOf, riskOf } from "@/features/analysis/risk";
+import { Wealth } from "@/features/analysis/wealth";
 import { YearlyReturns } from "@/features/analysis/yearly-returns";
 import { fetchHistory } from "@/features/dashboard/api";
 import { Performance } from "@/features/dashboard/performance";
@@ -53,6 +54,7 @@ export function Component() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Scoreboard history={history} curves={curves} />
         <RiskTable history={history} curves={curves.filter(({ name }) => name !== "CDI")} />
+        <Wealth history={history} />
         <Falls history={history} />
         <Contributions contributions={contributions} />
       </div>

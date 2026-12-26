@@ -1,4 +1,5 @@
 import {
+  CaretRightIcon,
   ChartLineUpIcon,
   CoinsIcon,
   HandCoinsIcon,
@@ -6,6 +7,7 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { Drawer } from "@/components/drawer";
 import { Money } from "@/components/money";
 import { Skeleton } from "@/components/skeleton";
@@ -77,7 +79,15 @@ function Heading({ position, subclass, category }: Detailed) {
           ? category.label
           : `${category.label}, ${subclass.label}`}
       </p>
-      <h2 className="truncate pt-1 text-title">{position.label}</h2>
+      <h2 className="truncate pt-1 text-title">
+        {subclass.class === "stock" && position.id > 0 ? (
+          <Link to={`/stocks/${position.label}`} className="hover:underline">
+            {position.label}
+          </Link>
+        ) : (
+          position.label
+        )}
+      </h2>
       {position.name !== position.label && (
         <p className="truncate text-secondary">{position.name}</p>
       )}
@@ -208,6 +218,23 @@ function Details({
                 </Datum>
               </>
             )}
+            {loaded?.redemption && (
+              <>
+                <Datum
+                  label="Líquido hoje"
+                  hint="O que sobraria depois do imposto de renda e do IOF se você resgatasse tudo hoje"
+                >
+                  <Money>{formatReais(Number(loaded.redemption.value))}</Money>
+                </Datum>
+                <Datum label="IR e IOF hoje">
+                  {loaded.redemption.exempt ? (
+                    "Isento"
+                  ) : (
+                    <Money>{formatReais(Number(loaded.redemption.taxes))}</Money>
+                  )}
+                </Datum>
+              </>
+            )}
             <Datum label="Liquidez" loading={!hasUnits && loading}>
               {liquidityOf(subclass.class, hasUnits, term?.liquidity_days)}
             </Datum>
@@ -250,6 +277,18 @@ function Details({
             met={scores.met}
           />
         </Section>
+      )}
+
+      {subclass.class === "stock" && id > 0 && (
+        <div>
+          <Link
+            to={`/stocks/${position.label}`}
+            className="flex h-9 items-center justify-center gap-1.5 rounded-6 border border-strong font-semibold transition-colors hover:bg-raised"
+          >
+            Ver página da ação
+            <CaretRightIcon size={12} weight="bold" />
+          </Link>
+        </div>
       )}
 
       {details !== "failed" && <Past details={loaded} hasUnits={hasUnits} />}
@@ -425,15 +464,21 @@ function Tile({
 /** a dash when there is nothing to tell */
 function Datum({
   label,
+  hint,
   loading,
   children,
 }: {
   label: string;
+  hint?: string;
   loading?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 py-1.5">
+    <div
+      tabIndex={hint ? 0 : undefined}
+      data-tip={hint}
+      className="flex items-center justify-between gap-3 py-1.5"
+    >
       <dt className="text-secondary">{label}</dt>
       <dd className="font-semibold">
         {loading ? <Skeleton className="h-4 w-14" /> : children || "–"}

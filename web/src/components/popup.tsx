@@ -1,7 +1,9 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 /** less room than this below what opened it, and it opens above */
 const ROOM = 340;
+/** kept free at the sides of the window */
+const MARGIN = 8;
 
 /**
  * a panel that opens next to `anchor` from any button with `opens` on it
@@ -28,7 +30,7 @@ export function Popup({
   anchor,
   open,
   onOpenChange,
-  width = 0,
+  width,
   className,
   children,
 }: {
@@ -37,11 +39,18 @@ export function Popup({
   anchor: RefObject<HTMLElement | null>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** when it is wider than what opens it */
+  /** at least that of what opens it, or else as wide as what is inside */
   width?: number;
   className: string;
   children: ReactNode;
 }) {
+  useLayoutEffect(() => {
+    if (!open || !ref.current || !anchor.current) return;
+    const { left } = anchor.current.getBoundingClientRect();
+    const end = innerWidth - ref.current.offsetWidth - MARGIN;
+    ref.current.style.left = `${Math.max(Math.min(left, end), MARGIN)}px`;
+  }, [open, ref, anchor]);
+
   useEffect(() => {
     if (!open) return;
     const close = () => ref.current?.hidePopover();
@@ -65,9 +74,10 @@ export function Popup({
         if (target !== ref.current || newState !== "open" || !anchor.current) return;
         const { left, top, bottom, width: anchorWidth } = anchor.current.getBoundingClientRect();
         const above = innerHeight - bottom < ROOM && top > innerHeight - bottom;
-        const taken = Math.max(anchorWidth, width);
-        style.width = `${taken}px`;
-        style.left = `${Math.max(Math.min(left, innerWidth - taken - 8), 8)}px`;
+        style.width = width ? `${width}px` : "max-content";
+        style.minWidth = `${anchorWidth}px`;
+        style.maxWidth = `${innerWidth - 2 * MARGIN}px`;
+        style.left = `${left}px`;
         style.top = above ? "auto" : `${bottom + 6}px`;
         style.bottom = above ? `${innerHeight - top + 6}px` : "auto";
       }}

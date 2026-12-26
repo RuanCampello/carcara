@@ -8,6 +8,7 @@ import type { CorporateEvent, Maturity, Trade } from "./api";
 import { completion, eventLabels } from "./corporate-event";
 import { CorporateEventDialog } from "./corporate-event-dialog";
 import { DeleteTransaction } from "./delete-transaction";
+import { HistoryFilters, dateOf, matches, noFilters, type Entry } from "./history-filters";
 import { KindIcon, type Kind } from "./kind-icon";
 import { TransactionDialog } from "./new-transaction";
 import { sideLabels, tradeTotal } from "./trade";
@@ -22,15 +23,22 @@ export function HistoryTable({
   maturities: Maturity[];
 }) {
   const table = useSlidingRows();
+  const [filters, setFilters] = useState(noFilters);
   const [editing, setEditing] = useState<Trade | null>(null);
   const [deleting, setDeleting] = useState<Trade | null>(null);
   const [completing, setCompleting] = useState<CorporateEvent | null>(null);
 
+  const entries = byDate([...maturities, ...trades, ...events]);
+  const shown = entries.filter((entry) => matches(entry, filters));
+
   return (
     <section className="flex min-h-0 flex-col overflow-hidden rounded-10 border border-default bg-card">
-      <h2 id="history" className="px-5 pt-5 pb-3 text-section">
-        Histórico
-      </h2>
+      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 pt-5 pb-3">
+        <h2 id="history" className="text-section">
+          Histórico
+        </h2>
+        <HistoryFilters entries={entries} filters={filters} onChange={setFilters} />
+      </header>
       <div className="min-h-0 overflow-auto scheme-dark">
         <table
           ref={table}
@@ -60,7 +68,7 @@ export function HistoryTable({
             </tr>
           </thead>
           <tbody>
-            {byDate([...maturities, ...trades, ...events]).map((entry, order) =>
+            {shown.map((entry, order) =>
               "on" in entry ? (
                 <MaturityRow key={`maturity ${entry.asset.id}`} maturity={entry} order={order} />
               ) : "side" in entry ? (
@@ -83,6 +91,18 @@ export function HistoryTable({
           </tbody>
         </table>
       </div>
+      {shown.length === 0 && (
+        <p className="flex flex-wrap justify-center gap-x-2 px-5 py-10 text-secondary">
+          Nenhum lançamento com esses filtros.
+          <button
+            type="button"
+            onClick={() => setFilters(noFilters)}
+            className="cursor-pointer font-semibold text-accent hover:underline"
+          >
+            Limpar
+          </button>
+        </p>
+      )}
       {editing && <TransactionDialog editing={editing} onClose={() => setEditing(null)} />}
       {completing && (
         <CorporateEventDialog event={completing} onClose={() => setCompleting(null)} />
@@ -92,12 +112,8 @@ export function HistoryTable({
   );
 }
 
-type Entry = Maturity | Trade | CorporateEvent;
-
 /** latest first, keeping the order of what happened on the same day */
 function byDate(entries: Entry[]) {
-  const dateOf = (entry: Entry) =>
-    "on" in entry ? entry.on : "side" in entry ? entry.traded_on : entry.ex_date;
   return entries.sort((a, b) => dateOf(b).localeCompare(dateOf(a)));
 }
 

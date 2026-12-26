@@ -9,6 +9,11 @@ const share = new Intl.NumberFormat("pt-BR", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
+const exactShare = new Intl.NumberFormat("pt-BR", {
+  style: "percent",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 const wholeReais = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const roundReais = new Intl.NumberFormat("pt-BR", {
   style: "currency",
@@ -48,6 +53,7 @@ export const formatReais = reais.format;
 export const formatQuantity = quantity.format;
 export const formatDecimal = decimal.format;
 export const formatShare = share.format;
+export const formatExactShare = exactShare.format;
 export const formatWholeShare = wholeShare.format;
 export const formatChange = change.format;
 /** for returns that are compared with each other, which often differ by little */

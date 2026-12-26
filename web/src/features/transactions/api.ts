@@ -17,14 +17,18 @@ export type FixedIncome = {
   invested: string;
 };
 
-export type NewFixedIncome = {
-  product: Product;
+/** what was agreed with whoever issued a CDB or alike */
+export type Agreement = {
   issuer: string;
   yield: "cdi_percent" | "cdi_plus" | "ipca_plus" | "fixed";
   rate: string;
   matures_on: string;
   /** null when it only pays at maturity */
   liquidity_days: number | null;
+};
+
+export type NewFixedIncome = Agreement & {
+  product: Product;
   applied_on: string;
   amount: string;
 };
@@ -62,16 +66,47 @@ export type ImportReport = {
   added: number;
   known: number;
   derivatives: number;
+  /** of stocks and the like in the statement about fixed income, which another one has */
+  listed: number;
+  /** the first day of the statement */
+  since: string | null;
   /** of what was bought before the statement starts, which are left out */
   earlier_sales: number;
+  /** what those sales were of */
+  earlier: string[];
   unknown_tickers: string[];
   /** sold more than was bought, so nothing of them is saved */
   uncovered_tickers: string[];
+  /** with transactions typed in the same days that are not in the statement */
+  typed: string[];
+  /** movements that are not read yet */
+  unrecognised: string[];
+  /** left out until the user tells what they pay */
+  titles: UnansweredTitle[];
 };
 
+/** a CDB or alike as B3 tells it, without what it pays or when it matures */
+export type UnansweredTitle = {
+  code: string;
+  product: Product;
+  issuer: string;
+  applied_on: string;
+  amount: string;
+};
+
+export type TitleAnswer = Agreement & { code: string };
+
 /** answers null when the file is not such a statement */
-export async function importStatement(file: File, preview: boolean): Promise<ImportReport | null> {
-  const options = new URLSearchParams({ filename: file.name, preview: String(preview) });
+export async function importStatement(
+  file: File,
+  preview: boolean,
+  titles: TitleAnswer[] = [],
+): Promise<ImportReport | null> {
+  const options = new URLSearchParams({
+    filename: file.name,
+    preview: String(preview),
+    titles: JSON.stringify(titles),
+  });
   const response = await fetch(`/api/imports?${options}`, { method: "POST", body: file });
   if (response.status === 422) return null;
   if (!response.ok) throw new Error(`POST /api/imports answered ${response.status}`);

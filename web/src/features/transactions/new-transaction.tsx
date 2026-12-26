@@ -4,7 +4,7 @@ import { Dialog } from "@/components/dialog";
 import { Choices } from "@/components/fields";
 import { hasUnits } from "@/features/positions/api";
 import { AmountForm } from "./amount-form";
-import { fetchFixedIncome, type FixedIncome, type NewTrade, type Trade } from "./api";
+import { fetchFixedIncome, type FixedIncome, type FoundAsset, type NewTrade, type Trade } from "./api";
 import { AssetSearch, ChosenAsset, type Choice } from "./asset-search";
 import { SaveFooter } from "./fields";
 import { FixedIncomeForm } from "./fixed-income-form";
@@ -21,22 +21,34 @@ export function NewTransaction() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex h-9 cursor-pointer items-center gap-2 rounded-6 bg-accent px-3.5 font-semibold text-on-accent"
+        className="flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-6 bg-accent px-3.5 font-semibold text-on-accent max-sm:px-2.5"
       >
         <PlusIcon size={16} weight="bold" />
-        Lançamento
+        <span className="max-sm:sr-only">Lançamento</span>
       </button>
       {open && <TransactionDialog onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-/** adds a trade, or changes `editing`, whose asset stays as it is */
-export function TransactionDialog({ editing, onClose }: { editing?: Trade; onClose: () => void }) {
+/** adds a trade, maybe of an `asset` already chosen, or changes `editing`, whose asset stays as it is */
+export function TransactionDialog({
+  asset: chosen,
+  editing,
+  onClose,
+}: {
+  asset?: Omit<FoundAsset, "matches" | "former">;
+  editing?: Trade;
+  onClose: () => void;
+}) {
   const [side, setSide] = useState<NewTrade["side"]>(editing?.side ?? "buy");
   const [type, setType] = useState<AssetType | null>(null);
   const [choice, setChoice] = useState<Choice | null>(
-    editing ? { asset: { ...editing.asset, last_close: null } } : null,
+    editing
+      ? { asset: { ...editing.asset, last_close: null } }
+      : chosen
+        ? { asset: chosen }
+        : null,
   );
   // null when it could not be loaded
   const [registered, setRegistered] = useState<FixedIncome[] | null>();

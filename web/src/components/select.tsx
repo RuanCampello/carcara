@@ -35,7 +35,7 @@ export function Select<Value extends string | number>({
           className="shrink-0 text-secondary transition-transform duration-200 group-aria-expanded:rotate-180 motion-reduce:transition-none"
         />
       </button>
-      <Popup {...popup} width={112} className="max-h-72 overflow-y-auto p-1 scheme-dark">
+      <Popup {...popup} className="max-h-72 overflow-y-auto p-1 scheme-dark">
         <div role="listbox" aria-label={label} onKeyDown={moveFocus}>
           {options.map((option) => (
             <button
@@ -51,7 +51,7 @@ export function Select<Value extends string | number>({
                 close();
               }}
               onPointerEnter={(event) => event.currentTarget.focus({ preventScroll: true })}
-              className="group flex h-8 w-full cursor-pointer items-center justify-between gap-3 rounded-6 px-2.5 text-secondary tabular-nums outline-none focus:bg-track focus:text-primary aria-selected:text-primary"
+              className="group flex h-8 w-full cursor-pointer items-center justify-between gap-4 rounded-6 px-2.5 whitespace-nowrap text-secondary tabular-nums outline-none focus:bg-track focus:text-primary aria-selected:text-primary"
             >
               {option.label}
               <CheckIcon

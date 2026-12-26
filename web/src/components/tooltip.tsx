@@ -81,7 +81,7 @@ export function Tooltip() {
       id="tooltip"
       role="tooltip"
       popover="manual"
-      className="group pointer-events-none fixed inset-auto m-0 w-max max-w-60 overflow-visible rounded-6 border border-strong bg-raised px-3 py-2 text-caption text-pretty wrap-break-word text-primary shadow-xl shadow-black/40 motion-safe:transition-opacity motion-safe:duration-150 starting:open:opacity-0"
+      className="group pointer-events-none fixed inset-auto m-0 w-max max-w-60 overflow-visible rounded-6 border border-strong bg-raised px-3 py-2 text-caption text-pretty wrap-break-word whitespace-pre-line text-primary shadow-xl shadow-black/40 motion-safe:transition-opacity motion-safe:duration-150 starting:open:opacity-0"
     >
       <span className="absolute bottom-full left-(--arrow) size-2.5 -translate-x-1/2 translate-y-1/2 rotate-45 rounded-tl-3 border-t border-l border-strong bg-raised group-data-[above=true]:top-full group-data-[above=true]:bottom-auto group-data-[above=true]:-translate-y-1/2 group-data-[above=true]:rotate-225" />
       <span ref={text} />

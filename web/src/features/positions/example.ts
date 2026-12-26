@@ -46,6 +46,7 @@ export function exampleHoldings(): Holding[] {
       last_close: { price: String(value / quantity), on: "2026-12-21" },
       value: String(value),
       gain: String(value - cost),
+      valued_on: "2026-12-21",
     };
   });
 }
@@ -113,6 +114,7 @@ export function exampleDetails(id: number): PositionDetails {
     closes,
     paid_per_unit: pays ? bought * 0.06 : 0,
     term: units ? null : { matures_on: "2028-03-10", liquidity_days: null },
+    redemption: null,
   };
 }
 

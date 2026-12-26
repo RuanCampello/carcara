@@ -38,6 +38,8 @@ export type Holding = {
   last_close: { price: string; on: string } | null;
   value: string | null;
   gain: string | null;
+  /** the day of the prices or indices behind the value */
+  valued_on: string | null;
 };
 
 export async function fetchHoldings(signal: AbortSignal): Promise<Holding[]> {
@@ -68,6 +70,8 @@ export type PositionDetails = {
   paid_per_unit: number;
   /** only of fixed income, where the days are null when it only pays at maturity or are unknown */
   term: { matures_on: string; liquidity_days: number | null } | null;
+  /** what would be left of it after taxes today, only of fixed income */
+  redemption: { value: string; taxes: string; exempt: boolean } | null;
 };
 
 export async function fetchDetails(assetId: number, signal: AbortSignal): Promise<PositionDetails> {

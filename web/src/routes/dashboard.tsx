@@ -14,12 +14,12 @@ import { fetchIncome } from "@/features/income/api";
 import { toPayment } from "@/features/income/income";
 import { IncomeByMonth } from "@/features/income/income-by-month";
 import { fetchHoldings } from "@/features/positions/api";
-import { buildPortfolio } from "@/features/positions/portfolio";
+import { buildPortfolio, latestPrices } from "@/features/positions/portfolio";
 import { useLiveHoldings } from "@/features/positions/use-live-holdings";
 import { fetchScores } from "@/features/scores/api";
 import { fetchTargets } from "@/features/targets/api";
 import { localToday } from "@/lib/day";
-import { formatChange, formatReais, monthNames } from "@/lib/format";
+import { formatChange, formatDate, formatReais, monthNames } from "@/lib/format";
 
 export async function loader({ request: { signal } }: LoaderFunctionArgs) {
   const [history, holdings, targets, scores, income] = await Promise.all([
@@ -42,6 +42,7 @@ export function Component() {
   const { history, holdings: loaded, targets, scores, payments } = useLoaderData<typeof loader>();
   const holdings = useLiveHoldings(loaded);
   const portfolio = buildPortfolio(holdings, targets, scores);
+  const pricedOn = latestPrices(holdings);
   const gain = holdings.reduce((sum, { gain }) => sum + Number(gain), 0);
   const year = Number(localToday().slice(0, 4));
   const [incomeYear, setIncomeYear] = useState(year);
@@ -64,7 +65,9 @@ export function Component() {
     <>
       <header className="flex flex-wrap items-end justify-between gap-x-9 gap-y-3">
         <h1>
-          <span className="block text-secondary">Patrimônio</span>
+          <span className="block text-secondary">
+            Patrimônio{pricedOn && ` em ${formatDate(pricedOn)}`}
+          </span>
           <span className="block text-display tabular-nums">
             <Money>{formatReais(portfolio.value)}</Money>
           </span>

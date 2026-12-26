@@ -169,6 +169,13 @@ export function buildPortfolio(
   };
 }
 
+/** the day of the latest prices, which for coins are of right now and say nothing about the rest */
+export function latestPrices(holdings: Holding[]) {
+  const dates = (part: Holding[]) => part.flatMap(({ valued_on }) => valued_on ?? []).sort();
+  const others = dates(holdings.filter(({ asset }) => asset.class !== "crypto"));
+  return (others.length > 0 ? others : dates(holdings)).at(-1) ?? null;
+}
+
 /** null once it was sold */
 export function findPosition({ categories }: Portfolio, id: number | null) {
   for (const category of categories) {

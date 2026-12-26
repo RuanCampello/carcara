@@ -4,7 +4,7 @@ import { Money } from "@/components/money";
 import type { Trade } from "@/features/transactions/api";
 import { sideLabels } from "@/features/transactions/trade";
 import { formatDate, formatQuantity, formatReais, months } from "@/lib/format";
-import { nearestPoint } from "@/lib/pointer";
+import { markNear, nearestPoint } from "@/lib/pointer";
 import { depthOn, ticksFor } from "@/lib/ticks";
 import type { Close } from "./api";
 
@@ -35,7 +35,12 @@ export function PriceChart({
   return (
     <div
       className="relative mb-6 ml-16 h-48 cursor-crosshair text-caption text-secondary tabular-nums"
-      onPointerMove={(event) => setHovered(nearestPoint(event, closes.length))}
+      onPointerMove={(event) =>
+        setHovered(
+          markNear(event, marks.map(({ index }) => ({ index, place: x(index) }))) ??
+            nearestPoint(event, closes.length),
+        )
+      }
       onPointerLeave={() => setHovered(null)}
     >
       <Gridlines ticks={ticks}>{formatReais}</Gridlines>
@@ -64,8 +69,9 @@ export function PriceChart({
           key={`${index} ${side}`}
           style={{ left: `${x(index)}%`, top: `${y(closes[index].price)}%` }}
           data-sale={side === "sell" || undefined}
+          data-hovered={index === hovered || undefined}
           data-dot={marks.length > LETTERED_MARKS || undefined}
-          className="pointer-events-none absolute flex size-6 -translate-1/2 items-center justify-center rounded-full border-2 border-(--bg-card) bg-accent text-micro text-on-accent data-dot:size-3 data-dot:text-[0px] data-sale:bg-inverse motion-safe:animate-unfold motion-safe:[animation-delay:500ms]"
+          className="pointer-events-none absolute flex size-6 -translate-1/2 items-center justify-center rounded-full border-2 border-(--bg-card) bg-accent text-micro text-on-accent transition-[scale] duration-150 data-hovered:z-1 data-hovered:scale-125 data-dot:size-3 data-dot:text-[0px] data-sale:bg-inverse motion-safe:animate-unfold motion-safe:[animation-delay:500ms]"
         >
           {side === "buy" ? "C" : "V"}
         </span>
