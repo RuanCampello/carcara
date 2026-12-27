@@ -1,7 +1,13 @@
 import type { Asset } from "@/features/positions/api";
 
 /** the last two are what the titles of the tesouro pay before they mature */
-export type IncomeKind = "dividend" | "jcp" | "fii_income" | "interest" | "installment";
+export type IncomeKind =
+  | "dividend"
+  | "jcp"
+  | "fii_income"
+  | "capital_return"
+  | "interest"
+  | "installment";
 
 /** what one payout meant for the user, who held `quantity` on its record date */
 export type Income = {

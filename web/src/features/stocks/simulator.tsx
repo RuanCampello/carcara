@@ -32,6 +32,7 @@ export function Simulator({ stock }: { stock: Stock }) {
   const [text, setText] = useState("10.000,00");
   const [span, setSpan] = useState<Span>("10");
   const [reinvests, setReinvests] = useState(true);
+  const [sellsRights, setSellsRights] = useState(true);
   const [real, setReal] = useState(false);
   const [compared, setCompared] = useState<Index[]>(["ibovespa", "cdi"]);
   const [added, setAdded] = useState<Stock[]>([]);
@@ -54,7 +55,10 @@ export function Simulator({ stock }: { stock: Stock }) {
   const discount = (values: number[]) =>
     real ? values.map((value, index) => value / (days[index].ipca / first.ipca)) : values;
 
-  const own = worthOf(days, amount, reinvests);
+  const own = worthOf(days, amount, reinvests, sellsRights);
+  const hasRights = [days, ...added.map(({ days: theirs }) => alignedTo(days, theirs))].some(
+    (days) => days[days.length - 1].rights > days[0].rights,
+  );
   const main = { label: stock.ticker, stroke: "stroke-accent", colour: "bg-accent" };
   const series: (LineSeries & { values: number[] })[] = [
     { ...main, values: discount(own) },
@@ -65,7 +69,7 @@ export function Simulator({ stock }: { stock: Stock }) {
     ...added.map(({ ticker, days: theirs, payouts_known }, index) => ({
       label: payouts_known ? ticker : `${ticker} sem proventos`,
       ...others[index],
-      values: discount(worthOf(alignedTo(days, theirs), amount, reinvests)),
+      values: discount(worthOf(alignedTo(days, theirs), amount, reinvests, sellsRights)),
     })),
   ];
   const nominal: LineSeries = {
@@ -112,6 +116,13 @@ export function Simulator({ stock }: { stock: Stock }) {
             checked={reinvests && stock.payouts_known}
             disabled={!stock.payouts_known}
             onChange={setReinvests}
+          />
+          <Switch
+            label="Vender subscrições"
+            hint={hasRights ? undefined : "Nenhuma subscrição no período"}
+            checked={sellsRights && hasRights}
+            disabled={!hasRights}
+            onChange={setSellsRights}
           />
           <Switch label="Descontar inflação" checked={real} onChange={setReal} />
           <div className="flex flex-col gap-1.5">
@@ -198,12 +209,16 @@ export function Simulator({ stock }: { stock: Stock }) {
 }
 
 /** what `amount` put in on the first day was worth on each one, with what it paid either way */
-function worthOf(days: Day[], amount: number, reinvests: boolean) {
+function worthOf(days: Day[], amount: number, reinvests: boolean, sellsRights: boolean) {
   const [first] = days;
-  return days.map(
-    ({ growth, price, paid }) =>
-      amount * (reinvests ? growth / first.growth : (price + paid - first.paid) / first.price),
-  );
+  return days.map((day) => {
+    const paid = day.paid - first.paid + (sellsRights ? day.rights - first.rights : 0);
+    const rightsGrowth = sellsRights ? day.rights_growth / first.rights_growth : 1;
+    return (
+      amount *
+      (reinvests ? (day.growth / first.growth) * rightsGrowth : (day.price + paid) / first.price)
+    );
+  });
 }
 
 /** the last of `theirs` up to each of the days */

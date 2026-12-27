@@ -14,6 +14,16 @@ export function PayoutMonths({ stock: { payouts, payouts_known: known } }: { sto
     .filter(({ pay_date }) => pay_date !== null && pay_date >= today)
     .sort((a, b) => a.pay_date!.localeCompare(b.pay_date!))[0];
 
+  if (!known) {
+    return (
+      <Card title="Meses da data com" className="xl:col-span-6">
+        <p className="flex h-44 items-center justify-center rounded-6 border border-dashed border-strong px-5 text-center text-secondary">
+          Os proventos desta ação ainda não foram carregados
+        </p>
+      </Card>
+    );
+  }
+
   return (
     <Card title="Meses da data com" className="xl:col-span-6">
       <div
@@ -28,7 +38,7 @@ export function PayoutMonths({ stock: { payouts, payouts_known: known } }: { sto
           </span>
         ))}
         {years.map((year) => (
-          <Year key={year} year={year} payouts={known ? payouts : []} />
+          <Year key={year} year={year} payouts={payouts} />
         ))}
       </div>
       {next && (

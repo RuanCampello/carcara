@@ -110,6 +110,18 @@ pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> 
     .fetch_all(&mut *connection)
     .await?;
 
+    let given: Vec<(NaiveDate, f64)> = sqlx::query_as(
+        "select ex_date - 1, worth::float8 from allotment
+        where asset_id = $1 and kind = 'shares' and ex_date > $2
+        union all
+        select record_date, per_unit::float8 from payout
+        where asset_id = $1 and kind = 'capital_return' and record_date > $2",
+    )
+    .bind(asset_id)
+    .bind(since)
+    .fetch_all(&mut *connection)
+    .await?;
+
     let indices = Indices {
         cdi: fixed_income::points(&mut connection, "cdi", since).await?,
         ipca: Vec::new(),
@@ -120,7 +132,7 @@ pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> 
             .map(|(on, amount)| (on, restate(&splits, on, amount)))
             .collect()
     };
-    let (closes, paid) = (restated(closes), restated(paid));
+    let (closes, paid, given) = (restated(closes), restated(paid), restated(given));
 
     let term = sqlx::query_as(
         "select matures_on, liquidity_days::int4 from fixed_income where asset_id = any($1)
@@ -142,7 +154,7 @@ pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> 
         history: history::of_asset(&mut connection, api.user_id, asset_id).await?,
         events: corporate_events::applied(&mut connection, api.user_id, &events).await?,
         paid_per_unit: paid.iter().map(|(_, paid)| paid).sum(),
-        closes: grown(&closes, &paid, &indices),
+        closes: grown(&closes, &[paid, given].concat(), &indices),
         term,
         redemption,
     }))

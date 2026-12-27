@@ -4,21 +4,24 @@ use crate::{
 };
 use carcara_importers::{
     payouts::{self, Kind, Payout, Total},
-    supplement::{self, BDR, Split},
+    supplement::{self, Allotment, BDR, Split},
 };
 use chrono::{Months, NaiveDate};
+use futures_util::{StreamExt, stream};
 use reqwest::Client;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::path::Path;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// a company or a fund that is due to be checked again
 #[derive(sqlx::FromRow)]
 struct Issuer {
     code: String,
     is_company: bool,
-    has_old_payouts: bool,
     wants_old_payouts: bool,
 }
 
@@ -57,81 +60,92 @@ const OLD_PAYOUTS: &str = "listedCompaniesProxy/CompanyCall/GetListedCashDividen
 const PAGE_SIZE: u32 = 120;
 /// after so many failures in a row b3 is taken to be down
 const PATIENCE: usize = 3;
-/// of how many companies that nobody has traded the old payouts are asked for at a time
-/// b3 may take half a minute to answer with those of each
-const UNTRADED: i64 = 25;
+/// b3 only tells the last event of each kind, so these are the ones before, each on a day that its
+/// prices mark as ex, with the ratio that the company told CVM or, for a few, that Yahoo has
+/// each line is the ticker at the time of writing, the kind, the day and the ratio
+const MISSED_EVENTS: &str = include_str!("missed_events.csv");
+/// for how long old payouts are asked for, as b3 takes from a blink to half a minute with each company
+/// the rest waits for the next update
+const OLD_PAYOUTS_TIME: Duration = Duration::from_secs(20 * 60);
+/// how many issuers b3 is asked about at the same time
+const AT_ONCE: usize = 4;
+/// what b3 does not tell of the days when holders were given other shares, or the right to buy new ones
+/// each line is the ticker at the time of writing, the kind, the ex day and the worth for each unit held
+const MISSED_ALLOTMENTS: &str = include_str!("missed_allotments.csv");
 
 /// stores the splits, bonuses and payouts of every issuer of something that has been traded, at most once a day,
-/// then those of every other company each week, with their old payouts a few at a time, the largest first
+/// then those of every other company each week
 /// then what the companies declared the bonuses to be worth, keeping CVM's files in `directory`
 pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     let mut due: Vec<Issuer> = sqlx::query_as(
-        "select left(ticker, 4) as code, bool_or(class = 'stock') as is_company,
-            coalesce(bool_or(has_old_payouts), false) as has_old_payouts,
-            bool_or(class = 'stock') and not coalesce(bool_or(has_old_payouts), false)
-                as wants_old_payouts
-        from asset
-        left join issuer on code = left(ticker, 4)
-        where user_id is null and ticker is not null and class <> 'crypto'
-            and id in (select asset_id from trade)
-        group by left(ticker, 4)
-        having coalesce(max(checked_at) < now() - interval '20 hours', true)
-            or bool_or(class = 'stock' and not has_old_payouts)
+        "select code, is_company, wants_old_payouts
+        from (
+            select left(ticker, 4) as code, bool_or(class = 'stock') as is_company,
+                bool_or(class = 'stock' and not has_payout_history) as wants_old_payouts,
+                bool_or(id in (select asset_id from trade)) as is_traded
+            from asset
+            where user_id is null and ticker is not null and class <> 'crypto'
+            group by left(ticker, 4)
+        ) issued
+        left join issuer using (code)
+        where is_traded
+            and (wants_old_payouts or coalesce(checked_at < now() - interval '20 hours', true))
         order by code",
     )
     .fetch_all(pool)
     .await?;
     let untraded: Vec<Issuer> = sqlx::query_as(
-        "select code, true as is_company, has_old_payouts,
-            not has_old_payouts and place <= $1 as wants_old_payouts
+        "select code, true as is_company, wants_old_payouts
         from (
-            select company.code, checked_at, coalesce(has_old_payouts, false) as has_old_payouts,
-                row_number() over (
-                    partition by coalesce(has_old_payouts, false)
-                    order by (
-                        select max(profit) from statement where statement.code = company.code
-                    ) desc nulls last, company.code
-                ) as place
+            select company.code, bool_or(not has_payout_history) as wants_old_payouts,
+                bool_or(asset.id in (select asset_id from trade)) as is_traded
             from company
-            left join issuer on issuer.code = company.code
-            where not exists (
-                select from trade
-                join asset on asset.id = asset_id
-                where left(ticker, 4) = company.code and asset.user_id is null
-            )
-        ) untraded
-        where checked_at is null or checked_at < now() - case
-            when not has_old_payouts and place <= $1 then interval '20 hours'
-            else interval '7 days'
-        end
+            join asset on left(ticker, 4) = company.code and user_id is null and class = 'stock'
+            group by company.code
+        ) listed
+        left join issuer using (code)
+        where not is_traded
+            and (wants_old_payouts or coalesce(checked_at < now() - interval '7 days', true))
         order by code",
     )
-    .bind(UNTRADED)
     .fetch_all(pool)
     .await?;
     due.extend(untraded);
 
-    let client = history::client();
-    let mut unchecked = 0;
-    let mut in_a_row = 0;
+    store_missed_events(pool).await?;
+    store_missed_allotments(pool).await?;
 
-    for (index, issuer) in due.iter().enumerate() {
-        match issuer.check(pool, &client).await {
+    let client = history::client();
+    let mut unchecked = due.len();
+    let mut in_a_row = 0;
+    let started = Instant::now();
+
+    let mut checks = stream::iter(due)
+        .map(|mut issuer| {
+            let client = &client;
+            async move {
+                issuer.wants_old_payouts &= started.elapsed() < OLD_PAYOUTS_TIME;
+                (issuer.check(pool, client).await, issuer.code)
+            }
+        })
+        .buffer_unordered(AT_ONCE);
+    while let Some((checked, code)) = checks.next().await {
+        match checked {
             Ok((splits, payouts)) => {
-                println!("{}: {splits} splits and {payouts} payouts added", issuer.code);
+                println!("{code}: {splits} splits and {payouts} payouts added");
                 in_a_row = 0;
+                unchecked -= 1;
             },
             Err(error) => {
-                eprintln!("{}: {error}, skipped", issuer.code);
-                unchecked += 1;
+                eprintln!("{code}: {error}, skipped");
                 in_a_row += 1;
             },
         }
         if in_a_row == PATIENCE {
-            unchecked += due.len() - index - 1;
             break;
         }
     }
+    drop(checks);
     bonuses::update(pool, &client, directory).await?;
 
     if unchecked > 0 {
@@ -158,28 +172,33 @@ impl Issuer {
         let splits = store_splits(pool, &assets, &splits, today).await?;
         let mut added = store_payouts(pool, &assets, &payouts, today).await?;
 
-        let mut has_old_payouts = self.has_old_payouts;
+        store_allotments(pool, &assets, &supplement::allotments(&answer)?).await?;
+
         if self.wants_old_payouts
             && let Some(name) = supplement::trading_name(&answer)?
         {
             match old_payouts(client, &name).await {
                 Ok(old) => {
                     added += store_old_payouts(pool, &assets, &old, today).await?;
-                    has_old_payouts = true;
+                    sqlx::query(
+                        "update asset set has_payout_history = true
+                        where user_id is null and left(ticker, 4) = $1",
+                    )
+                    .bind(&self.code)
+                    .execute(pool)
+                    .await?;
                 },
                 Err(error) => eprintln!("{}: no old payouts yet: {error}", self.code),
             }
         }
 
         sqlx::query(
-            "insert into issuer (code, checked_at, cvm_code, has_old_payouts)
-            values ($1, now(), $2, $3)
+            "insert into issuer (code, checked_at, cvm_code) values ($1, now(), $2)
             on conflict (code) do update set checked_at = excluded.checked_at,
-                cvm_code = excluded.cvm_code, has_old_payouts = excluded.has_old_payouts",
+                cvm_code = excluded.cvm_code",
         )
         .bind(&self.code)
         .bind(supplement::cvm_code(&answer)?)
-        .bind(has_old_payouts)
         .execute(pool)
         .await?;
 
@@ -263,6 +282,115 @@ async fn store_splits(
     }
 
     Ok(added)
+}
+
+/// b3's day may be a holiday before the one of the prices, so what is stored around it is the same event
+async fn store_missed_events(pool: &PgPool) -> sqlx::Result<u64> {
+    let [tickers, kinds, days, numerators, denominators] = columns(MISSED_EVENTS);
+
+    let added = sqlx::query(
+        "insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
+        select asset.id, missed.kind::corporate_event_kind, day::date, numerator::int, denominator::int
+        from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[])
+            as missed (code, kind, day, numerator, denominator)
+        join asset on user_id is null and (
+            ticker = code
+            or id = (
+                select asset_id from former_ticker
+                where former_ticker.ticker = code and until >= day::date
+                order by until
+                limit 1
+            )
+        )
+        where not exists (
+            select from corporate_event as stored
+            where stored.asset_id = asset.id and stored.kind = missed.kind::corporate_event_kind
+                and abs(stored.ex_date - day::date) <= 10
+        )
+        on conflict do nothing",
+    )
+    .bind(tickers)
+    .bind(kinds)
+    .bind(days)
+    .bind(numerators)
+    .bind(denominators)
+    .execute(pool)
+    .await?
+    .rows_affected();
+
+    Ok(added)
+}
+
+async fn store_missed_allotments(pool: &PgPool) -> sqlx::Result<()> {
+    let [tickers, kinds, days, worths] = columns(MISSED_ALLOTMENTS);
+    sqlx::query(
+        "insert into allotment (asset_id, kind, ex_date, worth)
+        select asset.id, missed.kind::allotment_kind, day::date, missed.worth::numeric
+        from unnest($1::text[], $2::text[], $3::text[], $4::text[])
+            as missed (code, kind, day, worth)
+        join asset on user_id is null and (
+            ticker = code
+            or id = (
+                select asset_id from former_ticker
+                where former_ticker.ticker = code and until >= day::date
+                order by until
+                limit 1
+            )
+        )
+        on conflict (asset_id, kind, ex_date) do update set worth = excluded.worth
+        where allotment.worth <> excluded.worth",
+    )
+    .bind(tickers)
+    .bind(kinds)
+    .bind(days)
+    .bind(worths)
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+/// a gift is worth what it first traded at, and a right what the new share would be worth beyond its price
+/// what does not fit the prices of the day is left out, as b3 has rights of other times in other units
+async fn store_allotments(
+    pool: &PgPool,
+    assets: &[Issued],
+    allotments: &[Allotment],
+) -> sqlx::Result<()> {
+    let (mut ids, mut given, mut days) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut units, mut prices) = (Vec::new(), Vec::new());
+    for allotment in allotments {
+        for asset in assets.iter().filter(|asset| asset.number == allotment.ticker_number) {
+            ids.push(asset.id);
+            given.push(&*allotment.given);
+            days.push(allotment.record_date);
+            units.push(allotment.units);
+            prices.push(allotment.price);
+        }
+    }
+
+    sqlx::query(include_str!("store_allotments.sql"))
+        .bind(ids)
+        .bind(given)
+        .bind(days)
+        .bind(units)
+        .bind(prices)
+        .execute(pool)
+        .await?;
+
+    Ok(())
+}
+
+fn columns<const N: usize>(table: &'static str) -> [Vec<&'static str>; N] {
+    let mut columns = [const { Vec::new() }; N];
+    for line in table.lines() {
+        let fields: Vec<_> = line.split(',').collect();
+        assert_eq!(fields.len(), N, "{line} does not have {N} fields");
+        for (column, field) in columns.iter_mut().zip(fields) {
+            column.push(field);
+        }
+    }
+    columns
 }
 
 /// adds what is new, and drops what b3 no longer says about days that have not come
@@ -373,6 +501,7 @@ const fn payout_label<'k>(kind: Kind) -> &'k str {
         Kind::Dividend => "dividend",
         Kind::Jcp => "jcp",
         Kind::FiiIncome => "fii_income",
+        Kind::CapitalReturn => "capital_return",
     }
 }
 
@@ -470,5 +599,105 @@ mod tests {
         .unwrap();
         let row = |day: &str, value: &str| (day.to_owned(), value.to_owned());
         assert_eq!(settled, [row("2024-04-22", "0.5"), row("2025-04-22", "0.3")]);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn adds_the_events_b3_no_longer_tells_once(pool: PgPool) {
+        sqlx::raw_sql(
+            "insert into asset (class, ticker, name) values
+                ('stock', 'ITSA4', 'ITAUSA'), ('stock', 'NEWS3', 'RENAMED');
+            insert into former_ticker (ticker, until, asset_id)
+                select 'WEGE3', '2026-01-01', id from asset where ticker = 'NEWS3';
+            insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
+                select id, 'bonus', '2022-11-10', 11, 10 from asset where ticker = 'ITSA4'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert!(store_missed_events(&pool).await.unwrap() > 0);
+        assert_eq!(store_missed_events(&pool).await.unwrap(), 0);
+
+        let events: Vec<(String, i32, i32)> = sqlx::query_as(
+            "select ex_date::text, numerator, denominator from corporate_event
+            join asset on asset.id = asset_id
+            where ticker = 'ITSA4' and ex_date > '2021-01-01' order by ex_date",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let event = |day: &str, numerator, denominator| (day.to_owned(), numerator, denominator);
+        assert_eq!(
+            events,
+            [
+                event("2021-12-21", 21, 20),
+                event("2022-11-10", 11, 10),
+                event("2023-11-28", 21, 20),
+                event("2024-12-03", 21, 20),
+            ]
+        );
+        let renamed: i64 = sqlx::query_scalar(
+            "select count(*) from corporate_event join asset on asset.id = asset_id
+            where ticker = 'NEWS3'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(renamed > 0);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn values_what_holders_are_given_by_the_prices(pool: PgPool) {
+        sqlx::raw_sql(
+            "insert into asset (class, ticker, name) values
+                ('stock', 'BRAP4', 'BRADESPAR'), ('stock', 'VALE3', 'VALE');
+            insert into quote (asset_id, quoted_on, close)
+                select id, day::date, close from asset
+                join (values
+                    ('BRAP4', '2021-12-16', 61.0), ('BRAP4', '2021-12-17', 25.3),
+                    ('VALE3', '2021-12-16', 80.0), ('VALE3', '2021-12-17', 79.0),
+                    ('BRAP4', '2025-03-10', 10.0), ('BRAP4', '2025-03-12', 9.5)
+                ) as told (code, day, close) on code = ticker",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let id: i64 = sqlx::query_scalar("select id from asset where ticker = 'BRAP4'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let allotment = |given: &str, day: &str, units: &str, price: Option<&str>| Allotment {
+            ticker_number: 4,
+            given: given.to_owned(),
+            record_date: day.parse().unwrap(),
+            units: units.parse().unwrap(),
+            price: price.map(|price| price.parse().unwrap()),
+        };
+        let told = [
+            allotment("VALE3", "2021-12-16", "0.4", None),
+            allotment("BRAP4", "2025-03-10", "0.25", Some("6")),
+            // in the units of another time
+            allotment("BRAP4", "2021-12-16", "50", Some("0.01")),
+            allotment("NADA3", "2025-03-10", "1", None),
+        ];
+        for _ in 0..2 {
+            store_allotments(&pool, &[Issued { id, number: 4 }], &told).await.unwrap();
+        }
+
+        let stored: Vec<(String, String, String)> = sqlx::query_as(
+            "select kind::text, ex_date::text, trim_scale(worth)::text from allotment
+            where asset_id = $1 and ex_date in ('2021-12-17', '2025-03-12') order by ex_date",
+        )
+        .bind(id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let row = |kind: &str, day: &str, worth: &str| {
+            (kind.to_owned(), day.to_owned(), worth.to_owned())
+        };
+        assert_eq!(
+            stored,
+            [row("shares", "2021-12-17", "31.6"), row("right", "2025-03-12", "0.8")]
+        );
     }
 }

@@ -1,7 +1,10 @@
 use super::{Result, each_record, latin, text};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
-use std::{collections::BTreeMap, io::BufRead};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::BufRead,
+};
 
 /// who holds more than anyone may keep to themselves
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +21,17 @@ pub struct Distribution {
     pub institutional_investors: i32,
     /// the percentage of the shares that anyone may buy
     pub free_float: Decimal,
+}
+
+/// how many shares the capital is made of
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capital {
+    pub common: Decimal,
+    pub preferred: Decimal,
+    /// when it last changed other than by splits
+    pub approved_on: NaiveDate,
+    /// when the company told, which already counts the splits until then
+    pub told_on: NaiveDate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +107,45 @@ pub fn distributions(file: impl BufRead) -> Result<ByCompany<Option<Distribution
                 institutional_investors: count(institutions)?,
                 free_float: decimal(free_float)?,
             });
+        }
+        Some(())
+    })?;
+
+    Ok(latest.finish())
+}
+
+/// from the capital in the FRE (`capital_social`) and the list of its `documents`, which has no name
+pub fn capitals(documents: impl BufRead, file: impl BufRead) -> Result<ByCompany<Option<Capital>>> {
+    let mut delivered: HashMap<String, NaiveDate> = HashMap::new();
+    each_record(documents, ["ID_DOC", "DT_RECEB"], |[id, on]| {
+        delivered.insert(text(id)?.to_owned(), text(on)?.parse().ok()?);
+        Some(())
+    })?;
+
+    let columns = [
+        "CNPJ_Companhia",
+        "Versao",
+        "ID_Documento",
+        "Tipo_Capital",
+        "Data_Autorizacao_Aprovacao",
+        "Quantidade_Acoes_Ordinarias",
+        "Quantidade_Acoes_Preferenciais",
+    ];
+    let mut latest = Latest::<Option<Capital>>::new();
+    each_record(file, columns, |[cnpj, version, id, kind, approved_on, common, preferred]| {
+        let kept = latest.version(text(cnpj)?, text(version)?.parse().ok()?);
+        let count = |field| Some(decimal(field).unwrap_or_default());
+        let (common, preferred) = (count(common)?, count(preferred)?);
+        // what was only authorised or promised is also listed
+        if kind == b"Capital Integralizado"
+            && !(common + preferred).is_zero()
+            && let Some(kept) = kept
+        {
+            let approved_on = text(approved_on)?.parse().ok()?;
+            let told_on = *delivered.get(text(id)?)?;
+            if kept.is_none_or(|kept| kept.approved_on <= approved_on) {
+                *kept = Some(Capital { common, preferred, approved_on, told_on });
+            }
         }
         Some(())
     })?;
@@ -206,6 +259,27 @@ impl<T: Default> Latest<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_the_newest_paid_capital() {
+        let documents = b"ID_DOC;DT_RECEB\n8;2026-05-02\n9;2026-11-09\n";
+        let file = b"CNPJ_Companhia;Versao;ID_Documento;Tipo_Capital;Data_Autorizacao_Aprovacao;\
+            Quantidade_Acoes_Ordinarias;Quantidade_Acoes_Preferenciais\n\
+            1;1;8;Capital Integralizado;2026-04-01;5;1\n\
+            1;2;9;Capital Integralizado;2026-10-30;12;4\n\
+            1;2;9;Capital Integralizado;2025-01-01;7;\n\
+            1;2;9;Capital Autorizado;2026-12-01;90;0\n";
+
+        assert_eq!(
+            capitals(&documents[..], &file[..]).unwrap()["1"],
+            Some(Capital {
+                common: 12.into(),
+                preferred: 4.into(),
+                approved_on: "2026-10-30".parse().unwrap(),
+                told_on: "2026-11-09".parse().unwrap(),
+            })
+        );
+    }
 
     #[test]
     fn keeps_the_direct_holders_of_the_last_version() {

@@ -323,8 +323,26 @@ fn is_of_others(description: &str) -> bool {
     description.contains("não controladores") || description.contains("nao controladores")
 }
 
+/// also of forests and mines, but not of what loans cost, which are interest
 fn is_depreciation(description: &str) -> bool {
-    ["deprecia", "amortiza"].iter().any(|word| description.contains(word))
+    let has = |words: &[&str]| words.iter().any(|word| description.contains(word));
+    let of_loans = [
+        "empréstimo",
+        "emprestimo",
+        "financiamento",
+        "debênture",
+        "debenture",
+        "dívida",
+        "transação",
+        "captação de recurso",
+        "custo de captação",
+        "custos de captação",
+        "custo captação",
+        "juros",
+        "custo amortizado",
+    ];
+
+    has(&["deprecia"]) || has(&["amortiza", "exaust", "deple"]) && !has(&of_loans)
 }
 
 fn is_investment(description: &str) -> bool {
@@ -395,6 +413,8 @@ mod tests {
         let flows = table(&[
             "1;MIL;ÚLTIMO;2026-01-01;2026-06-30;6.01;Caixa Operacional;25.0",
             "1;MIL;ÚLTIMO;2026-01-01;2026-06-30;6.01.01.02;Depreciação e Amortização;5.0",
+            "1;MIL;ÚLTIMO;2026-01-01;2026-06-30;6.01.01.03;Exaustão dos ativos biológicos;2.0",
+            "1;MIL;ÚLTIMO;2026-01-01;2026-06-30;6.01.01.04;Amortização dos custos de captação;4.0",
             "1;MIL;ÚLTIMO;2026-01-01;2026-06-30;6.02.01;Aquisição de Imobilizado;-7.0",
             "1;MIL;ÚLTIMO;2026-01-01;2026-06-30;6.02.02;Venda de Imobilizado;3.0",
         ]);
@@ -418,7 +438,7 @@ mod tests {
         assert_eq!(statement.profit, thousands(18));
         assert_eq!(statement.equity, thousands(490));
         assert_eq!((statement.cash, statement.debt), (thousands(70), thousands(70)));
-        assert_eq!((statement.depreciation, statement.investment), (thousands(5), thousands(-7)));
+        assert_eq!((statement.depreciation, statement.investment), (thousands(7), thousands(-7)));
         assert_eq!(statement.shares, Some(Shares { common: 7.into(), preferred: 3.into() }));
         assert!(!statement.is_bank);
     }

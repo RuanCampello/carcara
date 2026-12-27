@@ -46,6 +46,7 @@ enum Kind {
     Dividend,
     Jcp,
     FiiIncome,
+    CapitalReturn,
     Interest,
     Installment,
 }
@@ -91,7 +92,7 @@ pub async fn received(
             continue;
         }
         let tax = match payout.kind {
-            Kind::Dividend | Kind::FiiIncome => Decimal::ZERO,
+            Kind::Dividend | Kind::FiiIncome | Kind::CapitalReturn => Decimal::ZERO,
             Kind::Jcp => position.quantity() * payout.per_unit * payout.jcp_tax(),
             Kind::Interest => payout.income_tax(&mut held, Decimal::ZERO),
             Kind::Installment => {

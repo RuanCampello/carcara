@@ -162,6 +162,10 @@ async fn merge(pool: &PgPool, rename: &Succession) -> sqlx::Result<()> {
         "update quote set asset_id = $2 where asset_id = $1",
         "update payout set asset_id = $2 where asset_id = $1",
         "update corporate_event set asset_id = $2 where asset_id = $1",
+        "delete from allotment using allotment as kept
+        where allotment.asset_id = $1 and kept.asset_id = $2
+            and (kept.kind, kept.ex_date) = (allotment.kind, allotment.ex_date)",
+        "update allotment set asset_id = $2 where asset_id = $1",
         "update answer set asset_id = $2 where asset_id = $1",
         "update income set asset_id = $2 where asset_id = $1",
         // imported trades are recognised by the asset

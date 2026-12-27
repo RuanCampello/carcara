@@ -73,6 +73,8 @@ pub enum Kind {
     Dividend,
     Jcp,
     FiiIncome,
+    /// money given back by cutting the capital, which is not income
+    CapitalReturn,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -81,8 +83,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("malformed {0}")]
     Malformed(Dividend),
-    /// such as a capital restitution, or the interest a company adds to a late payment
-    #[error("{0} is neither a dividend, JCP nor FII income")]
+    /// such as the interest a company adds to a late payment
+    #[error("{0} is neither a dividend, JCP, FII income nor a capital return")]
     OtherKind(Dividend),
     #[error("malformed {0:?}")]
     MalformedOld(OldDividend),
@@ -117,7 +119,7 @@ pub fn payouts(answer: &str) -> Result<Vec<Result<Payout>>> {
         .collect())
 }
 
-/// reads one page of the dividends and JCP a company ever paid, and how many pages there are
+/// reads one page of the dividends, JCP and capital returns a company ever paid, and how many pages there are
 /// installments come as equal rows, which is why they must be added up
 pub fn old_payouts(answer: &str) -> Result<(Vec<Total>, u32)> {
     let Page { page, results } = serde_json::from_value(unwrapped(answer)?)?;
@@ -162,6 +164,7 @@ impl Payout {
         let kind = match (fund, dividend.label.trim()) {
             (false, "DIVIDENDO") => Kind::Dividend,
             (false, "JRS CAP PROPRIO") => Kind::Jcp,
+            (false, "REST CAP DIN") => Kind::CapitalReturn,
             (true, "RENDIMENTO") => Kind::FiiIncome,
             _ => return Err(Error::OtherKind(dividend)),
         };
@@ -185,7 +188,7 @@ impl Payout {
 }
 
 impl OldDividend {
-    /// `None` for what is neither a dividend nor JCP, or is of a security that is not traded
+    /// `None` for what is not a dividend, JCP or capital return, or is of a security that is not traded
     fn total(self) -> Option<Result<Total>> {
         let ticker_number = match self.type_stock.trim() {
             "ON" => 3,
@@ -200,6 +203,7 @@ impl OldDividend {
         let kind = match self.corporate_action.trim() {
             "DIVIDENDO" => Kind::Dividend,
             "JRS CAP PROPRIO" => Kind::Jcp,
+            "REST CAP DIN" => Kind::CapitalReturn,
             _ => return None,
         };
         let per_unit = number(&self.value_cash)
@@ -275,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn tells_fii_income_from_the_interest_and_capital_companies_pay() {
+    fn tells_income_from_interest_and_capital() {
         let rows = [
             dividend("RENDIMENTO", "BRHGLGCTF004", "1,17000000000", "30/11/2026", "14/12/2026"),
             dividend("AMORTIZACAO RF", "BRHGLGCTF004", "2,00000000000", "30/11/2026", ""),
@@ -290,12 +294,14 @@ mod tests {
             payouts.next().unwrap().unwrap(),
             payout(11, Kind::FiiIncome, "2026-11-30", Some("2026-12-14"), "1.17")
         );
+        let vivo = payout(3, Kind::CapitalReturn, "2026-05-22", Some("2026-07-14"), "1.25171863");
+        assert_eq!(payouts.next_back().unwrap().unwrap(), vivo);
         let skipped: Vec<_> = payouts.map(|payout| payout.unwrap_err().to_string()).collect();
-        assert_eq!(skipped.len(), 3);
+        assert_eq!(skipped.len(), 2);
         assert_eq!(
-            skipped[2],
-            "REST CAP DIN of 1,25171862845 for BRVIVTACNOR0 held on 22/05/2026 \
-            is neither a dividend, JCP nor FII income"
+            skipped[1],
+            "RENDIMENTO of 0,00281361809 for BRBBASACNOR3 held on 01/09/2026 \
+            is neither a dividend, JCP, FII income nor a capital return"
         );
     }
 

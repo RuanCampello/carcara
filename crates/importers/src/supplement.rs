@@ -15,10 +15,37 @@ pub struct Split {
     pub denominator: i32,
 }
 
+/// what holders are given other than money or more of the same: shares of another company or class,
+/// or the right to buy new ones
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Allotment {
+    /// what follows the four letters in the ticker of what is held
+    pub ticker_number: u8,
+    pub given: String,
+    /// the last day one must hold to be given it
+    pub record_date: NaiveDate,
+    /// how many are given for each unit held
+    pub units: Decimal,
+    /// what each costs, `None` when they are free
+    pub price: Option<Decimal>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Company {
     stock_dividends: Option<Vec<Event>>,
+    subscriptions: Option<Vec<Subscription>>,
+}
+
+/// the right to buy new shares as B3 words it
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Subscription {
+    percentage: Box<str>,
+    price_unit: Box<str>,
+    isin_code: Box<str>,
+    asset_issued: Box<str>,
+    last_date_prior: Box<str>,
 }
 
 /// a corporate event as B3 words it
@@ -62,7 +89,7 @@ pub fn splits(answer: &str) -> Result<Vec<Result<Split>>> {
     let Some(issuer) = issuer(answer)? else {
         return Ok(Vec::new());
     };
-    let Company { stock_dividends } = serde_json::from_value(issuer)?;
+    let Company { stock_dividends, .. } = serde_json::from_value(issuer)?;
 
     Ok(stock_dividends
         .into_iter()
@@ -79,6 +106,19 @@ pub fn splits(answer: &str) -> Result<Vec<Result<Split>>> {
             Some(Split::parse(ticker_number, kind, event))
         })
         .collect())
+}
+
+/// reads the spin-offs, the bonuses in another class and the subscriptions of a `GetListedSupplementCompany` answer
+/// what is malformed or not traded, such as rights to debentures, is skipped
+pub fn allotments(answer: &str) -> Result<Vec<Allotment>> {
+    let Some(issuer) = issuer(answer)? else {
+        return Ok(Vec::new());
+    };
+    let Company { stock_dividends, subscriptions } = serde_json::from_value(issuer)?;
+    let gifts = stock_dividends.into_iter().flatten().filter_map(Event::gift);
+    let rights = subscriptions.into_iter().flatten().filter_map(Subscription::right);
+
+    Ok(gifts.chain(rights).collect())
 }
 
 /// the number CVM knows the company of a `GetListedSupplementCompany` answer by
@@ -110,6 +150,21 @@ pub(crate) fn issuer(answer: &str) -> serde_json::Result<Option<Value>> {
         Value::Array(issuers) => issuers.into_iter().next(),
         issuer => Some(issuer),
     })
+}
+
+/// the ticker of a share or unit, by its isin
+fn ticker(isin: &str) -> Option<String> {
+    let number = ticker_number(isin).filter(|number| *number != BDR)?;
+    Some(format!("{}{number}", isin.get(2..6)?))
+}
+
+/// numbers look like `4.900,00000000000`
+fn number(text: &str) -> Option<Decimal> {
+    Decimal::from_str_exact(&text.replace('.', "").replace(',', ".")).ok()
+}
+
+fn date(text: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(text, "%d/%m/%Y").ok()
 }
 
 pub(crate) fn ticker_number(isin: &str) -> Option<u8> {
@@ -179,13 +234,7 @@ const fn greatest_common_divisor(mut a: i128, mut b: i128) -> i128 {
 
 impl Split {
     fn parse(ticker_number: u8, kind: Kind, event: Event) -> Result<Self> {
-        // factors look like `4.900,00000000000`
-        let factor = event.factor.replace('.', "").replace(',', ".");
-        let parsed = Decimal::from_str_exact(&factor).ok().zip(
-            NaiveDate::parse_from_str(&event.last_date_prior, "%d/%m/%Y")
-                .ok()
-                .and_then(next_weekday),
-        );
+        let parsed = number(&event.factor).zip(date(&event.last_date_prior).and_then(next_weekday));
         let Some((factor, ex_date)) = parsed else {
             return Err(Error::Malformed(event));
         };
@@ -194,6 +243,36 @@ impl Split {
         };
 
         Ok(Self { ticker_number, kind, ex_date, numerator, denominator })
+    }
+}
+
+impl Event {
+    /// `None` for what gives more of the same, or swaps all the shares for others
+    fn gift(self) -> Option<Allotment> {
+        let gives = ["CIS RED CAP", "CIS RED CAP QTD", "REST CAP ACOES", "BONIFICACAO"];
+        if !gives.contains(&&*self.label) || self.asset_issued == self.isin_code {
+            return None;
+        }
+
+        Some(Allotment {
+            ticker_number: ticker_number(&self.isin_code)?,
+            given: ticker(&self.asset_issued)?,
+            record_date: date(&self.last_date_prior)?,
+            units: number(&self.factor)? / Decimal::ONE_HUNDRED,
+            price: None,
+        })
+    }
+}
+
+impl Subscription {
+    fn right(self) -> Option<Allotment> {
+        Some(Allotment {
+            ticker_number: ticker_number(&self.isin_code)?,
+            given: ticker(&self.asset_issued)?,
+            record_date: date(&self.last_date_prior)?,
+            units: number(&self.percentage)? / Decimal::ONE_HUNDRED,
+            price: Some(number(&self.price_unit)?),
+        })
     }
 }
 
@@ -360,5 +439,44 @@ mod tests {
             error.to_string(),
             "malformed GRUPAMENTO of BRHAPVACNOR4 after 05/06/2025 with factor ten"
         );
+    }
+
+    #[test]
+    fn reads_other_shares_and_rights() {
+        let event = |label: &str, factor: &str, held: &str, given: &str| {
+            format!(
+                r#"{{"factor":"{factor}","isinCode":"{held}","assetIssued":"{given}","label":"{label}","lastDatePrior":"16/12/2021"}}"#
+            )
+        };
+        let events = [
+            event("REST CAP ACOES", "33,23734530000", "BRBRAPACNPR2", "BRVALEACNOR0"),
+            event("CIS RED CAP", "100,00000000000", "BRBRAPACNPR2", "BRBRAPACNPR2"),
+            event("BONIFICACAO", "26,28378881074", "BRAXIAACNPB1", "BRAXIAACNPC9"),
+            event("INCORPORACAO", "100,00000000000", "BRNATUACNOR6", "BRNTCOACNOR5"),
+        ];
+        let answer = format!(
+            r#"[{{"stockDividends":[{}],"subscriptions":[{{"assetIssued":"BRITSAACNPR7",
+            "percentage":"1,37666780000","priceUnit":"6,70000000000","isinCode":"BRITSAACNPR7",
+            "label":"SUBSCRICAO","lastDatePrior":"17/02/2025"}}]}}]"#,
+            events.join(",")
+        );
+        let allotment =
+            |ticker_number, given: &str, day: &str, units: &str, price: Option<&str>| Allotment {
+                ticker_number,
+                given: given.to_owned(),
+                record_date: day.parse().unwrap(),
+                units: units.parse().unwrap(),
+                price: price.map(|price| price.parse().unwrap()),
+            };
+
+        assert_eq!(
+            allotments(&answer).unwrap(),
+            [
+                allotment(4, "VALE3", "2021-12-16", "0.332373453", None),
+                allotment(6, "AXIA7", "2021-12-16", "0.2628378881074", None),
+                allotment(4, "ITSA4", "2025-02-17", "0.013766678", Some("6.7")),
+            ]
+        );
+        assert_eq!(allotments("[]").unwrap(), []);
     }
 }

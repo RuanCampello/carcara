@@ -29,10 +29,14 @@ export type Peer = { ticker: string; name: string; value: number; indicators: In
 export type Day = {
   on: string;
   price: number;
-  /** what one real became since the first day, with what it paid put back in, after taxes */
+  /** what one real became since the first day, with all it paid and gave put back in, after taxes */
   growth: number;
-  /** what a share had paid until then, after taxes */
+  /** what a share had paid and given until then, after taxes */
   paid: number;
+  /** how many times more the growth is with the rights to buy new shares sold and put back in */
+  rights_growth: number;
+  /** what the rights of a share had been worth until then */
+  rights: number;
   cdi: number;
   /** in points, unknown before 1997 */
   ibovespa: number | null;

@@ -15,6 +15,7 @@ const filters: Record<Filter, string> = {
   jcp: "JCP",
   dividend: "Dividendos",
   fii_income: "Rendimentos",
+  capital_return: "Restituições",
   interest: "Juros",
   installment: "Parcelas",
   record: "Data com",
@@ -31,9 +32,10 @@ function isOfTreasury(kind: string) {
   return kind === "interest" || kind === "installment";
 }
 
-/** what only the tesouro pays is left out until something paid it */
+/** what few assets pay is left out until something paid it */
 function isOffered(option: Filter, payments: Payment[]) {
-  return !isOfTreasury(option) || payments.some(({ kind }) => kind === option);
+  const isRare = option === "capital_return" || isOfTreasury(option);
+  return !isRare || payments.some(({ kind }) => kind === option);
 }
 
 export function Calendar({

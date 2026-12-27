@@ -4,7 +4,7 @@ use crate::{
     history::{self, DownloadError},
 };
 use carcara_importers::cvm::{
-    companies::{self as forms, Distribution, Document, Shareholder},
+    companies::{self as forms, Capital, Distribution, Document, Shareholder},
     statements::{Scope, Statement, Statements, Table},
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
@@ -45,6 +45,7 @@ enum Contents {
         shareholders: BTreeMap<String, Vec<Shareholder>>,
         distributions: BTreeMap<String, Option<Distribution>>,
         employees: BTreeMap<String, i32>,
+        capitals: BTreeMap<String, Option<Capital>>,
     },
     Foundations(BTreeMap<String, Option<NaiveDate>>),
     Notices(Vec<Document>),
@@ -129,7 +130,8 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
 
     let this_year = history::today().year();
     let mut reports = Vec::new();
-    reports.extend((this_year - YEARS..this_year).map(|year| (Form::Yearly, year)));
+    // the fiscal year of some ends before december
+    reports.extend((this_year - YEARS..=this_year).map(|year| (Form::Yearly, year)));
     reports.extend((this_year - QUARTERLY_YEARS..=this_year).map(|year| (Form::Quarterly, year)));
     // the ones of a new year only start to come in after some weeks
     for form in [Form::Reference, Form::Registration, Form::Notices] {
@@ -373,7 +375,14 @@ impl Form {
                 let shareholders = forms::shareholders(report.table("_posicao_acionaria")?)?;
                 let distributions = forms::distributions(report.table("_distribuicao_capital")?)?;
                 let employees = forms::employees(report.table("_empregado_posicao_local")?)?;
-                Ok(Contents::People { shareholders, distributions, employees })
+                let archive = File::open(file)?;
+                let mut other = OpenReport {
+                    prefix: report.prefix,
+                    year,
+                    archive: ZipArchive::new(BufReader::new(archive))?,
+                };
+                let capitals = forms::capitals(other.table("")?, report.table("_capital_social")?)?;
+                Ok(Contents::People { shareholders, distributions, employees, capitals })
             },
             Self::Registration => {
                 Ok(Contents::Foundations(forms::foundations(report.table("_geral")?)?))
@@ -416,7 +425,7 @@ impl Contents {
                 let rows: Vec<_> = statements.iter().map(row).collect();
                 store(connection, include_str!("store_statements.sql"), rows).await
             },
-            Self::People { shareholders, distributions, employees } => {
+            Self::People { shareholders, distributions, employees, capitals } => {
                 let holders = shareholders.iter().flat_map(|(cnpj, holders)| {
                     holders.iter().map(
                         move |Shareholder { name, percent }| json!({ "cnpj": cnpj, "name": name, "percent": percent }),
@@ -448,6 +457,30 @@ impl Contents {
                     from jsonb_populate_recordset(null::company, $1::jsonb) new
                     where left(company.cnpj, 10) = left(new.cnpj, 10)",
                     people.collect(),
+                )
+                .await?;
+
+                let capitals = capitals.iter().filter_map(|(cnpj, capital)| {
+                    let capital = capital.as_ref()?;
+                    Some(json!({
+                        "cnpj": cnpj,
+                        "common_shares": capital.common,
+                        "preferred_shares": capital.preferred,
+                        "capital_approved_on": capital.approved_on,
+                        "capital_told_on": capital.told_on,
+                    }))
+                });
+                store(
+                    connection,
+                    "update company
+                    set common_shares = new.common_shares, preferred_shares = new.preferred_shares,
+                        capital_approved_on = new.capital_approved_on,
+                        capital_told_on = new.capital_told_on
+                    from jsonb_populate_recordset(null::company, $1::jsonb) new
+                    where left(company.cnpj, 10) = left(new.cnpj, 10)
+                        and new.capital_told_on
+                            >= coalesce(company.capital_told_on, new.capital_told_on)",
+                    capitals.collect(),
                 )
                 .await
             },

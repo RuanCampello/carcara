@@ -12,7 +12,10 @@ use chrono::{Datelike, Months, NaiveDate, TimeDelta};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 /// everything about a stock and the company behind it, whether the user holds it or not
 #[derive(Serialize)]
@@ -79,6 +82,14 @@ struct Document {
     url: String,
 }
 
+/// what was given other than income to who held a unit on a day, restated
+struct Given {
+    record_date: NaiveDate,
+    /// whether it is the right to buy new shares, and not money or shares
+    is_right: bool,
+    worth: f64,
+}
+
 /// restated, like every price, as if later splits and bonuses had already happened
 #[derive(Clone, Serialize)]
 struct Paid {
@@ -93,10 +104,14 @@ struct Paid {
 struct Day {
     on: NaiveDate,
     price: f64,
-    /// what one real became since the first day, with what it paid put back in, after taxes
+    /// what one real became since the first day, with all it paid and gave put back in, after taxes
     growth: f64,
-    /// what a unit had paid until then, after taxes
+    /// what a unit had paid and given until then, after taxes
     paid: f64,
+    /// how many times more the growth is with the rights to buy new shares sold and put back in
+    rights_growth: f64,
+    /// what the rights of a unit had been worth until then
+    rights: f64,
     /// what one real became at the CDI
     cdi: f64,
     /// in points, which are not known before 1997
@@ -195,6 +210,7 @@ struct Company {
     name: String,
     reports: Vec<Report>,
     listings: Vec<Listing>,
+    capital: Option<Capital>,
 }
 
 struct Report {
@@ -206,6 +222,15 @@ struct Report {
 struct Shares {
     common: f64,
     preferred: f64,
+}
+
+/// the shares as the company told apart from its reports
+#[derive(Clone, Copy)]
+struct Capital {
+    shares: Shares,
+    /// when it last changed other than by splits
+    approved_on: NaiveDate,
+    told_on: NaiveDate,
 }
 
 /// one of the tickers of a company
@@ -257,7 +282,15 @@ const MOST_COMPARED: usize = 12;
 /// how old a price may be and still stand for a day
 const STALE: TimeDelta = TimeDelta::days(30);
 /// what the market value over the equity of a company never goes beyond
-const PLAUSIBLE: std::ops::Range<f64> = 0.02..200.0;
+const PLAUSIBLE: Range<f64> = 0.02..200.0;
+/// by how much two counts of the same shares may differ, as not all the changes are told at once
+const SAME: Range<f64> = 1.0 / 1.5..1.5;
+/// the same for counts that have to be of the same day
+const ALIKE: Range<f64> = 1.0 / 1.15..1.15;
+/// below this part of the shares of now, those of a report may be in thousands
+const FEW: f64 = 0.03;
+/// what a common share is worth of a preferred one, for the companies where it earns less
+const COMMON_WORTH: [(&str, f64); 1] = [("TFCO", 0.1)];
 
 pub async fn show(api: Api, Path(ticker): Path<String>) -> Result<Json<Page>> {
     let mut connection = api.db.acquire().await?;
@@ -311,6 +344,7 @@ pub async fn show(api: Api, Path(ticker): Path<String>) -> Result<Json<Page>> {
         }
     }
 
+    let given = given(&mut connection, id, splits).await?;
     let liquidity = sqlx::query_scalar(
         "select avg(volume)::float8 from quote where asset_id = $1 and quoted_on > $2",
     )
@@ -328,7 +362,8 @@ pub async fn show(api: Api, Path(ticker): Path<String>) -> Result<Json<Page>> {
         },
         is_bank: company.reports.last().is_some_and(|report| report.statement.is_bank),
         payouts_known: payouts.is_some(),
-        days: days(&mut connection, id, splits, payouts.as_deref().unwrap_or_default()).await?,
+        days: days(&mut connection, id, splits, payouts.as_deref().unwrap_or_default(), &given)
+            .await?,
         payouts: payouts.unwrap_or_default(),
         splits: splits.to_vec(),
         liquidity,
@@ -385,11 +420,27 @@ async fn load(
         companies.entry(row.code.clone()).or_default().reports.push(row.into());
     }
 
+    let capitals: Vec<(String, f64, f64, NaiveDate, NaiveDate)> = sqlx::query_as(
+        "select code, common_shares::float8, preferred_shares::float8, capital_approved_on,
+            capital_told_on
+        from company where code = any($1) and capital_told_on is not null",
+    )
+    .bind(codes)
+    .fetch_all(&mut *connection)
+    .await?;
+    for (code, common, preferred, approved_on, told_on) in capitals {
+        let shares = Shares { common, preferred };
+        companies.entry(code).or_default().capital = Some(Capital { shares, approved_on, told_on });
+    }
+
     let assets: Vec<(i64, String, String, bool)> = sqlx::query_as(
-        "select id, ticker, coalesce(company.name, asset.name), coalesce(has_old_payouts, false)
+        // the mark of the issuer is of those loaded before each asset had its own
+        "select id, ticker, coalesce(company.name, asset.name),
+            has_payout_history or exists (
+                select from issuer where issuer.code = left(ticker, 4) and has_old_payouts
+            )
         from asset
         left join company on company.code = left(ticker, 4)
-        left join issuer on issuer.code = left(ticker, 4)
         where user_id is null and class = 'stock' and left(ticker, 4) = any($1)",
     )
     .bind(codes)
@@ -586,14 +637,57 @@ impl Company {
         self.reports.iter().any(|report| report.statement == *whole)
     }
 
-    /// how many shares there were on a day, from the closest report that tells
-    fn shares(&self, on: NaiveDate) -> Option<Shares> {
+    /// how many shares there were on a day, from the closest report that tells,
+    /// and what they may have to be multiplied by
+    fn shares(&self, on: NaiveDate) -> Option<(Shares, &'static [f64])> {
         let known = |report: &Report| Some((report.statement.ends_on, report.shares?));
         let mut earlier = self.reports.iter().filter(|report| report.statement.ends_on <= on);
-        let (counted_on, shares) = earlier
+        let reported = earlier
             .rfind(|report| report.shares.is_some())
             .and_then(known)
-            .or_else(|| self.reports.iter().find_map(known))?;
+            .or_else(|| self.reports.iter().find_map(known))
+            .map(|(counted_on, shares)| (counted_on, self.restated(shares, counted_on, on)));
+        let Some(capital) = self.capital else {
+            return reported.map(|(_, shares)| (shares, &[1.0, 1000.0][..]));
+        };
+
+        let Some((counted_on, shares)) = reported else {
+            let told = self.restated(capital.shares, capital.told_on, on);
+            return (capital.approved_on <= on).then_some((told, &[1.0]));
+        };
+        let agrees = |told: &Shares, range: Range<f64>| {
+            let part = shares.total() / told.total();
+            range.contains(&part) || range.contains(&(part * 1000.0))
+        };
+        // some tell again the capital of before a split
+        let told = self.restated(capital.shares, capital.told_on, on);
+        let from_approval = self.restated(capital.shares, capital.approved_on, on);
+        let told = match agrees(&told, SAME) || !agrees(&from_approval, ALIKE) {
+            true => told,
+            false => from_approval,
+        };
+        let part = shares.total() / told.total();
+
+        if capital.approved_on > on {
+            let scales: &[f64] = if part < FEW {
+                &[1.0, 1000.0]
+            } else {
+                &[1.0]
+            };
+            return Some((shares, scales));
+        }
+        if capital.approved_on > counted_on {
+            return Some((told, &[1.0]));
+        }
+        Some(match () {
+            () if SAME.contains(&part) => (shares, &[1.0]),
+            () if SAME.contains(&(part * 1000.0)) => (shares, &[1000.0]),
+            () => (told, &[1.0]),
+        })
+    }
+
+    /// `shares` counted on a day as they were on another one
+    fn restated(&self, shares: Shares, from: NaiveDate, to: NaiveDate) -> Shares {
         let restated = |count: f64, is_common: bool| {
             let splits = self
                 .listings
@@ -602,18 +696,22 @@ impl Company {
                 .or(self.listings.first())
                 .map(|listing| &listing.splits[..])
                 .unwrap_or_default();
-            count * ratio_after(splits, counted_on) / ratio_after(splits, on)
+            count * ratio_after(splits, from) / ratio_after(splits, to)
         };
 
-        Some(Shares {
+        Shares {
             common: restated(shares.common, true),
             preferred: restated(shares.preferred, false),
-        })
+        }
     }
 
     /// what the company was worth on a day, and what each unit of `listing` was
     fn market(&self, listing: &Listing, statement: &Statement, on: NaiveDate) -> Option<Market> {
-        let shares = self.shares(on)?;
+        let (mut shares, scales) = self.shares(on)?;
+        let common_worth = COMMON_WORTH
+            .iter()
+            .find(|(code, _)| listing.ticker.starts_with(code))
+            .map_or(1.0, |(_, worth)| *worth);
         let close = |is_common: bool| {
             self.listings
                 .iter()
@@ -627,15 +725,22 @@ impl Company {
             let unit = self.listings.iter().find(|listing| listing.is_unit())?;
             Some(unit.closes.get(&on)? / unit.bundle()?)
         };
-        let common = close(true).or_else(|| close(false)).or_else(in_a_unit)?;
-        let preferred = close(false).unwrap_or(common);
+        let common =
+            close(true).or_else(|| Some(close(false)? * common_worth)).or_else(in_a_unit)?;
+        let preferred = close(false).unwrap_or(common / common_worth);
 
         let equity = statement.balance.equity.abs();
         let value = shares.common * common + shares.preferred * preferred;
-        let scale = [1.0, 1000.0]
-            .into_iter()
-            .find(|scale| PLAUSIBLE.contains(&(value * scale / equity)))
-            .unwrap_or(1.0);
+        // a report in thousands does not say so
+        let scale = match scales {
+            [scale] => *scale,
+            scales => scales
+                .iter()
+                .copied()
+                .find(|scale| PLAUSIBLE.contains(&(value * scale / equity)))
+                .unwrap_or(1.0),
+        };
+        shares.common *= common_worth;
         let since_then = ratio_after(&listing.splits, on);
         let (from, to) = match statement.ends_on < on {
             true => (on - Months::new(12), on),
@@ -644,7 +749,7 @@ impl Company {
 
         Some(Market {
             value: value * scale,
-            units: (shares.common + shares.preferred) * scale * since_then / listing.bundle()?,
+            units: shares.total() * scale * since_then / listing.bundle()?,
             price: listing.closes.get(&on)? / since_then,
             paid: listing.paid.as_ref().map(|paid| {
                 paid.iter()
@@ -653,6 +758,12 @@ impl Company {
                     .sum()
             }),
         })
+    }
+}
+
+impl Shares {
+    fn total(self) -> f64 {
+        self.common + self.preferred
     }
 }
 
@@ -713,11 +824,40 @@ impl About {
     }
 }
 
+/// the earliest first
+async fn given(
+    connection: &mut PgConnection,
+    asset_id: i64,
+    splits: &[Split],
+) -> sqlx::Result<Vec<Given>> {
+    let rows: Vec<(NaiveDate, bool, f64)> = sqlx::query_as(
+        "select ex_date - 1 as record_date, kind = 'right', worth::float8
+        from allotment where asset_id = $1
+        union all
+        select record_date, false, per_unit::float8
+        from payout where asset_id = $1 and kind = 'capital_return'
+        order by record_date",
+    )
+    .bind(asset_id)
+    .fetch_all(connection)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(record_date, is_right, worth)| Given {
+            record_date,
+            is_right,
+            worth: worth / ratio_after(splits, record_date),
+        })
+        .collect())
+}
+
 async fn days(
     connection: &mut PgConnection,
     asset_id: i64,
     splits: &[Split],
     paid: &[Paid],
+    given: &[Given],
 ) -> sqlx::Result<Vec<Day>> {
     let closes: Vec<(NaiveDate, f64)> = sqlx::query_as(
         "select quoted_on, close::float8 from quote where asset_id = $1 order by quoted_on",
@@ -748,7 +888,9 @@ async fn days(
     // the inflation of a month is only known, and felt, once it is over
     let mut ipca = ipca.iter().filter(|month| month.on >= first.with_day(1).unwrap()).peekable();
     let mut paid = paid.iter().filter(|paid| paid.record_date >= first).peekable();
+    let mut given = given.iter().filter(|given| given.record_date >= first).peekable();
     let (mut prices, mut growth, mut received) = (1.0, 1.0, 0.0);
+    let (mut rights_growth, mut rights) = (1.0, 0.0);
     let mut last = None;
     let mut days = Vec::with_capacity(closes.len());
 
@@ -759,9 +901,19 @@ async fn days(
         while let Some(paid) = paid.next_if(|paid| paid.record_date < on) {
             left += paid.net();
         }
+        let mut sold = 0.0;
+        while let Some(given) = given.next_if(|given| given.record_date < on) {
+            if given.is_right {
+                sold += given.worth;
+            } else {
+                left += given.worth;
+            }
+        }
         received += left;
+        rights += sold;
         if let Some(last) = last.replace(price) {
             growth *= (price + left) / last;
+            rights_growth *= (price + left + sold) / (price + left);
         }
         while let Some(point) = ibovespa.next_if(|point| point.on <= on) {
             ibovespa_now = Some(float(point.value));
@@ -774,6 +926,8 @@ async fn days(
             price: rounded(price),
             growth: rounded(growth),
             paid: rounded(received),
+            rights_growth: rounded(rights_growth),
+            rights: rounded(rights),
             cdi: rounded(cdi),
             ibovespa: ibovespa_now.map(rounded),
             ipca: rounded(prices),
@@ -859,5 +1013,100 @@ impl From<StatementRow> for Report {
                 .zip(row.preferred_shares)
                 .map(|(common, preferred)| Shares { common, preferred }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(on: &str) -> NaiveDate {
+        on.parse().unwrap()
+    }
+
+    /// a company that reported so many shares on each day, and told the capital apart
+    fn company(reports: &[(&str, f64)], (told, approved_on): (f64, &str)) -> Company {
+        let shares = |common| Shares { common, preferred: 0.0 };
+        let statement = |ends_on| Statement {
+            starts_on: day("2020-01-01"),
+            ends_on,
+            is_bank: false,
+            earned: Earned {
+                revenue: 0.0,
+                gross_profit: 0.0,
+                ebit: 0.0,
+                profit: 0.0,
+                depreciation: 0.0,
+                operating_cash: 0.0,
+                investment: 0.0,
+            },
+            balance: Balance {
+                assets: 0.0,
+                current_assets: 0.0,
+                current_liabilities: 0.0,
+                cash: 0.0,
+                debt: 0.0,
+                equity: 0.0,
+            },
+        };
+        Company {
+            name: String::new(),
+            reports: reports
+                .iter()
+                .map(|(on, count)| Report {
+                    statement: statement(day(on)),
+                    shares: Some(shares(*count)),
+                })
+                .collect(),
+            listings: vec![Listing {
+                asset_id: 1,
+                ticker: "ABCD3".to_owned(),
+                splits: vec![Split { ex_date: day("2026-07-01"), ratio: 0.1 }],
+                closes: BTreeMap::new(),
+                paid: None,
+            }],
+            capital: Some(Capital {
+                shares: shares(told),
+                approved_on: day(approved_on),
+                told_on: day("2026-11-01"),
+            }),
+        }
+    }
+
+    fn counted(company: &Company, on: &str) -> (f64, usize) {
+        let (shares, scales) = company.shares(day(on)).unwrap();
+        let scale = if let [scale] = scales {
+            *scale
+        } else {
+            1.0
+        };
+        ((shares.common * scale).round(), scales.len())
+    }
+
+    #[test]
+    fn corrects_the_shares_of_reports_by_the_capital() {
+        // ten for one in july, which the capital of november already counts
+        let thousands = company(&[("2026-03-31", 5000.0)], (500_000.0, "2024-01-01"));
+        assert_eq!(counted(&thousands, "2026-12-01"), (500_000.0, 1));
+        assert_eq!(counted(&thousands, "2026-04-30"), (5_000_000.0, 1));
+
+        let told_as_before = company(&[("2026-09-30", 50_000.0)], (500_000.0, "2024-01-01"));
+        assert_eq!(counted(&told_as_before, "2026-12-01"), (50_000.0, 1));
+
+        let mistyped = company(&[("2026-09-30", 50_000_000.0)], (500_000.0, "2024-01-01"));
+        assert_eq!(counted(&mistyped, "2026-12-01"), (500_000.0, 1));
+
+        let issued_since = company(&[("2026-09-30", 500_000.0)], (900_000.0, "2026-10-30"));
+        assert_eq!(counted(&issued_since, "2026-12-01"), (900_000.0, 1));
+        assert_eq!(counted(&issued_since, "2026-09-30"), (500_000.0, 1));
+
+        let without_the_bonus = company(&[("2026-09-30", 550_000.0)], (500_000.0, "2024-01-01"));
+        assert_eq!(counted(&without_the_bonus, "2026-12-01"), (550_000.0, 1));
+    }
+
+    #[test]
+    fn leaves_old_reports_that_may_be_in_thousands_to_the_market() {
+        let company = company(&[("2021-12-31", 5000.0)], (900_000.0, "2026-10-30"));
+        assert_eq!(counted(&company, "2021-12-31"), (5000.0, 2));
     }
 }
