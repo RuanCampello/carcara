@@ -13,4 +13,4 @@ docker compose up -d
 
 Then open <http://localhost:3000> and create your account. The first start downloads the prices since 1994, so the assets show up after a few minutes.
 
-To let other people create accounts, or to sign in with GitHub or Google, set the variables listed in `compose.yml` in a `.env` file. The callback addresses are `PUBLIC_URL/api/oauth/github/callback` and `PUBLIC_URL/api/oauth/google/callback`.
+To let other people create accounts, to recover forgotten passwords by e-mail (through [Brevo](https://www.brevo.com)), or to sign in with GitHub or Google, set the variables listed in `compose.yml` in a `.env` file. The callback addresses are `PUBLIC_URL/api/oauth/github/callback` and `PUBLIC_URL/api/oauth/google/callback`.

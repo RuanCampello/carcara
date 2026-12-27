@@ -17,8 +17,8 @@ import { isKept } from "@/lib/kept-loads";
 import { ScreenSkeleton } from "./screen-skeleton";
 
 export async function loader({ request: { signal } }: LoaderFunctionArgs) {
-  const { account, providers } = await fetchSession(signal);
-  return account ? { account, providers } : redirect("/login");
+  const { account, sends_email, providers } = await fetchSession(signal);
+  return account ? { account, sends_email, providers } : redirect("/login");
 }
 
 export function AppLayout({ actions }: { actions: ReactNode }) {

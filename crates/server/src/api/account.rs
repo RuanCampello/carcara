@@ -1,4 +1,4 @@
-use super::{Api, App, Error, Result, attempts::Attempts, oauth::Provider};
+use super::{Api, App, Error, Result, attempts::Attempts, links, mail::Message, oauth::Provider};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier, password_hash::phc::PasswordHash};
 use axum::{
     Json,
@@ -20,6 +20,7 @@ use tokio::{sync::Semaphore, task};
 pub struct Account {
     name: String,
     email: String,
+    email_confirmed: bool,
     has_password: bool,
     /// the ways in without it
     linked: Vec<Provider>,
@@ -29,6 +30,8 @@ pub struct Account {
 pub struct Session {
     account: Option<Account>,
     can_sign_up: bool,
+    /// whether a forgotten password can be recovered
+    sends_email: bool,
     /// the ways in without a password that this server offers
     providers: Vec<Provider>,
 }
@@ -44,6 +47,15 @@ pub struct SignUp {
 pub struct Profile {
     name: String,
     email: String,
+}
+
+#[derive(Deserialize)]
+pub struct Changes {
+    #[serde(flatten)]
+    profile: Profile,
+    /// only asked for to change the e-mail, and not from who never had one
+    #[serde(default)]
+    current: String,
 }
 
 #[derive(Deserialize)]
@@ -83,7 +95,7 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<
     let account = match signed_in(&app.db, &headers).await? {
         Some(id) => Some(
             sqlx::query_as(
-                "select name, email, password_hash <> $2 as has_password,
+                "select name, email, email_confirmed, password_hash <> $2 as has_password,
                     array(select provider from identity where user_id = $1 order by 1) as linked
                 from users
                 where id = $1",
@@ -97,7 +109,12 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<
     };
     let can_sign_up = app.open || is_unclaimed(&app.db).await?;
 
-    Ok(Json(Session { account, can_sign_up, providers: app.oauth.providers() }))
+    Ok(Json(Session {
+        account,
+        can_sign_up,
+        sends_email: app.mailer.is_some(),
+        providers: app.oauth.providers(),
+    }))
 }
 
 /// the first account takes over what was registered before there were accounts
@@ -114,6 +131,12 @@ pub async fn sign_up(
     let hash = hashed(password).await;
 
     let user_id = open(&mut *app.db.acquire().await?, app.open, &name, &email, &hash).await?;
+    if let Some(mailer) = &app.mailer {
+        // the account exists by now, and the link can be sent again
+        if let Err(error) = links::send_confirmation(&app.db, mailer, user_id, &email).await {
+            eprintln!("e-mail: {error}");
+        }
+    }
 
     Ok((StatusCode::CREATED, start_session(&app.db, user_id, &headers).await?))
 }
@@ -192,22 +215,52 @@ pub async fn sign_out(State(app): State<App>, headers: HeaderMap) -> Result<impl
     Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, cookie(COOKIE_NAME, "", 0, &headers))]))
 }
 
-pub async fn update(api: Api, Json(profile): Json<Profile>) -> Result<StatusCode> {
+/// a new e-mail only takes the place of the old one once it is confirmed, if the server can ask
+pub async fn update(
+    State(app): State<App>,
+    api: Api,
+    Json(Changes { profile, current }): Json<Changes>,
+) -> Result<StatusCode> {
     let Profile { name, email } = profile.validated()?;
+    let (old, hash): (String, String) =
+        sqlx::query_as("select email, password_hash from users where id = $1")
+            .bind(api.user_id)
+            .fetch_one(&api.db)
+            .await?;
+    let is_new = email != old;
+    if is_new {
+        ensure_is_owner(&app.attempts, &old, current, hash).await?;
+        let is_taken: bool =
+            sqlx::query_scalar("select exists (select from users where email = $1)")
+                .bind(&email)
+                .fetch_one(&api.db)
+                .await?;
+        if is_taken {
+            return Err(Error::EmailTaken);
+        }
+    }
 
-    let updated = sqlx::query(
-        "update users set name = $1, email = $2
-        where id = $3 and not exists (select from users where email = $2 and id <> $3)",
+    let mailer = app.mailer.as_ref().filter(|_| is_new);
+    sqlx::query(
+        "update users set name = $1, email = $2, email_confirmed = email_confirmed and email = $2
+        where id = $3",
     )
     .bind(name)
-    .bind(email)
+    .bind(if mailer.is_some() {
+        &old
+    } else {
+        &email
+    })
     .bind(api.user_id)
     .execute(&api.db)
     .await?;
 
-    match updated.rows_affected() {
-        0 => Err(Error::EmailTaken),
-        _ => Ok(StatusCode::NO_CONTENT),
+    match mailer {
+        Some(mailer) => {
+            links::send_confirmation(&api.db, mailer, api.user_id, &email).await?;
+            Ok(StatusCode::ACCEPTED)
+        },
+        None => Ok(StatusCode::NO_CONTENT),
     }
 }
 
@@ -224,14 +277,7 @@ pub async fn change_password(
             .bind(api.user_id)
             .fetch_one(&api.db)
             .await?;
-    if hash != NO_PASSWORD {
-        ensure_can_try(&app.attempts, &email)?;
-        if !matches(current, hash).await {
-            app.attempts.failed(&email, Instant::now());
-            return Err(Error::WrongPassword);
-        }
-        app.attempts.succeeded(&email);
-    }
+    ensure_is_owner(&app.attempts, &email, current, hash).await?;
     let hash = hashed(new).await;
 
     let mut transaction = api.db.begin().await?;
@@ -245,9 +291,24 @@ pub async fn change_password(
         .bind(digest(token(&headers).expect("a signed in user has a token")))
         .execute(&mut *transaction)
         .await?;
+    drop_links(&mut transaction, api.user_id).await?;
     transaction.commit().await?;
 
+    if let Some(mailer) = &app.mailer {
+        mailer.notify(&email, Message::PasswordChanged).await;
+    }
+
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// leaves nothing that was sent before able to change the account
+pub async fn drop_links(connection: &mut PgConnection, user_id: i64) -> sqlx::Result<()> {
+    sqlx::query("delete from email_link where user_id = $1")
+        .bind(user_id)
+        .execute(connection)
+        .await?;
+
+    Ok(())
 }
 
 /// whether what was registered without an account still waits for one
@@ -302,6 +363,26 @@ pub fn cookie(name: &str, value: &str, seconds: i32, headers: &HeaderMap) -> Str
     format!("{name}={value}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Lax{secure}")
 }
 
+/// being signed in is not enough for what could take the account from its owner
+async fn ensure_is_owner(
+    attempts: &Attempts,
+    email: &str,
+    password: String,
+    hash: String,
+) -> Result<()> {
+    if hash == NO_PASSWORD {
+        return Ok(());
+    }
+    ensure_can_try(attempts, email)?;
+    if !matches(password, hash).await {
+        attempts.failed(email, Instant::now());
+        return Err(Error::WrongPassword);
+    }
+    attempts.succeeded(email);
+
+    Ok(())
+}
+
 fn ensure_can_try(attempts: &Attempts, email: &str) -> Result<()> {
     match attempts.wait(email, Instant::now()) {
         Some(wait) => Err(Error::TooManyAttempts(wait)),
@@ -329,11 +410,11 @@ pub fn cookie_value<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
         .find_map(|cookie| cookie.trim().strip_prefix(name)?.strip_prefix('='))
 }
 
-fn digest(token: &str) -> Vec<u8> {
+pub fn digest(token: &str) -> Vec<u8> {
     Sha256::digest(token).to_vec()
 }
 
-async fn hashed(password: String) -> String {
+pub async fn hashed(password: String) -> String {
     let _permit = HASHING.acquire().await.expect("never closed");
     task::spawn_blocking(move || hash(&password))
         .await
@@ -357,11 +438,11 @@ fn hash(password: &str) -> String {
         .to_string()
 }
 
-fn normalised(email: &str) -> String {
+pub fn normalised(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
-fn validate_password(password: &str) -> std::result::Result<(), InvalidAccount> {
+pub fn validate_password(password: &str) -> std::result::Result<(), InvalidAccount> {
     match password.chars().count() {
         8..=200 => Ok(()),
         _ => Err(InvalidAccount::Password),

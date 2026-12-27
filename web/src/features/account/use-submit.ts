@@ -19,5 +19,5 @@ export function useSubmit(onDone: () => unknown) {
     setBusy(false);
   };
 
-  return { busy, error, submit };
+  return { busy, error, clear: () => setError(null), submit };
 }

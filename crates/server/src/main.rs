@@ -12,7 +12,7 @@ mod renames;
 mod treasury;
 mod updates;
 
-use api::{Oauth, Provider, Registration};
+use api::{Mailer, Oauth, Provider, Registration};
 use sqlx::{PgPool, migrate::MigrateError, postgres::PgPoolOptions};
 use std::{
     env, io,
@@ -32,9 +32,11 @@ enum Error {
     #[error("HOST must be an IP address, not `{0}`")]
     InvalidHost(String),
     #[error(
-        "PUBLIC_URL must be set to sign in with GitHub or Google, such as https://carcara.example.com"
+        "PUBLIC_URL must be set to send e-mails or to sign in with GitHub or Google, such as https://carcara.example.com"
     )]
     MissingPublicUrl,
+    #[error("EMAIL_SENDER must be set to the address that Brevo verified")]
+    MissingSender,
     #[error("unknown command `{0}`, expected `migrate`, `load-history`, `update` or none to serve")]
     UnknownCommand(String),
     #[error("could not connect to the database: {0}")]
@@ -83,17 +85,34 @@ async fn run() -> Result<(), Error> {
     }
 }
 
+/// a setting that compose passes on empty when it is not set
+fn setting(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// without a key no e-mails are sent, and what depends on them is not offered
+fn mailer() -> Result<Option<Mailer>, Error> {
+    let Some(key) = setting("BREVO_API_KEY") else {
+        return Ok(None);
+    };
+    let sender = setting("EMAIL_SENDER").ok_or(Error::MissingSender)?;
+    let public_url = setting("PUBLIC_URL").ok_or(Error::MissingPublicUrl)?;
+
+    Ok(Some(Mailer::new(key, sender, public_url)))
+}
+
 /// each provider is offered once both of its keys are set
 fn oauth() -> Result<Oauth, Error> {
-    let key = |name: &str| env::var(name).ok().filter(|key| !key.is_empty());
     let clients: Vec<_> = [
         (Provider::Github, "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"),
         (Provider::Google, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"),
     ]
     .into_iter()
-    .filter_map(|(provider, id, secret)| Some(Registration::new(provider, key(id)?, key(secret)?)))
+    .filter_map(|(provider, id, secret)| {
+        Some(Registration::new(provider, setting(id)?, setting(secret)?))
+    })
     .collect();
-    let public_url = key("PUBLIC_URL");
+    let public_url = setting("PUBLIC_URL");
     if !clients.is_empty() && public_url.is_none() {
         return Err(Error::MissingPublicUrl);
     }
@@ -135,7 +154,9 @@ async fn serve(pool: PgPool) -> Result<(), Error> {
         Err(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
     };
     let open = env::var("OPEN_SIGN_UP").is_ok_and(|value| value == "true");
-    let mut router = api::router(pool.clone(), open, oauth()?).await.map_err(Error::FirstUser)?;
+    let mut router = api::router(pool.clone(), open, oauth()?, mailer()?)
+        .await
+        .map_err(Error::FirstUser)?;
     // in development vite serves these
     if let Ok(directory) = env::var("WEB_DIR") {
         let page = ServeFile::new(Path::new(&directory).join("index.html"));

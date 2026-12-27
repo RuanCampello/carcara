@@ -9,8 +9,10 @@ services:
     environment:
       DATABASE_URL: postgres://carcara:carcara@db:5432/carcara
       OPEN_SIGN_UP: ${OPEN_SIGN_UP:-false}
-      # only needed to sign in with github or google
+      # only needed to send e-mails or to sign in with github or google
       PUBLIC_URL: ${PUBLIC_URL:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      EMAIL_SENDER: ${EMAIL_SENDER:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}

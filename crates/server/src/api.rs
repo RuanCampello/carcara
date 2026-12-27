@@ -9,6 +9,8 @@ mod fixed_income;
 mod history;
 mod imports;
 mod income;
+mod links;
+mod mail;
 mod maturities;
 mod movements;
 mod oauth;
@@ -30,6 +32,7 @@ use axum::{
 };
 use carcara_core::position::Oversold;
 use carcara_importers::spreadsheet;
+pub use mail::Mailer;
 pub use oauth::{Oauth, Provider, Registration};
 use serde_json::json;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -41,6 +44,7 @@ struct App {
     /// lets anyone create an account, and not only the first person
     open: bool,
     oauth: Arc<Oauth>,
+    mailer: Option<Arc<Mailer>>,
     attempts: Arc<Attempts>,
     prices: Arc<LivePrices>,
 }
@@ -59,6 +63,14 @@ enum Error {
     WrongPassword,
     #[error("too many wrong passwords, try again in {} seconds", .0.as_secs())]
     TooManyAttempts(Duration),
+    #[error("this server does not send e-mails")]
+    NoMailer,
+    #[error("could not send the e-mail: {0}")]
+    Email(#[from] reqwest::Error),
+    #[error("too many e-mails, try again in an hour")]
+    TooManyEmails,
+    #[error("this link was already used or is too old")]
+    DeadLink,
     #[error("this server does not offer this way in")]
     UnknownProvider,
     #[error("there would be no way in left, create a password first")]
@@ -109,7 +121,12 @@ type Result<T> = std::result::Result<T, Error>;
 /// far above what decades of trades take
 const STATEMENT_LIMIT: usize = 10 * 1024 * 1024;
 
-pub async fn router(pool: PgPool, open: bool, oauth: Oauth) -> sqlx::Result<Router> {
+pub async fn router(
+    pool: PgPool,
+    open: bool,
+    oauth: Oauth,
+    mailer: Option<Mailer>,
+) -> sqlx::Result<Router> {
     create_first_user(&pool).await?;
 
     Ok(Router::new()
@@ -119,6 +136,11 @@ pub async fn router(pool: PgPool, open: bool, oauth: Oauth) -> sqlx::Result<Rout
         )
         .route("/api/account", post(account::sign_up).put(account::update))
         .route("/api/account/password", put(account::change_password))
+        .route(
+            "/api/account/confirmation",
+            post(links::resend_confirmation).put(links::confirm),
+        )
+        .route("/api/password-reset", post(links::request_reset).put(links::reset))
         .route("/api/oauth/{provider}", get(oauth::start).delete(oauth::unlink))
         .route("/api/oauth/{provider}/callback", get(oauth::finish))
         .route("/api/assets", get(assets::search))
@@ -154,6 +176,7 @@ pub async fn router(pool: PgPool, open: bool, oauth: Oauth) -> sqlx::Result<Rout
             db: pool,
             open,
             oauth: Arc::new(oauth),
+            mailer: mailer.map(Arc::new),
             attempts: Arc::default(),
             prices: Arc::default(),
         }))
@@ -171,6 +194,12 @@ async fn create_first_user(pool: &PgPool) -> sqlx::Result<()> {
     .await?;
 
     Ok(())
+}
+
+impl App {
+    fn mailer(&self) -> Result<&Mailer> {
+        self.mailer.as_deref().ok_or(Error::NoMailer)
+    }
 }
 
 impl Api {
@@ -193,10 +222,18 @@ impl IntoResponse for Error {
             | Self::UnknownStock(_)
             | Self::UnknownCriterion(_)
             | Self::UnknownCorporateEvent(_)
-            | Self::UnknownProvider => (StatusCode::NOT_FOUND, self.to_string()),
+            | Self::UnknownProvider
+            | Self::NoMailer => (StatusCode::NOT_FOUND, self.to_string()),
             Self::SignedOut | Self::WrongPassword => (StatusCode::UNAUTHORIZED, self.to_string()),
             Self::SignUpClosed => (StatusCode::FORBIDDEN, self.to_string()),
-            Self::TooManyAttempts(_) => (StatusCode::TOO_MANY_REQUESTS, self.to_string()),
+            Self::DeadLink => (StatusCode::GONE, self.to_string()),
+            Self::Email(_) => {
+                eprintln!("{self}");
+                (StatusCode::BAD_GATEWAY, "could not send the e-mail".to_owned())
+            },
+            Self::TooManyAttempts(_) | Self::TooManyEmails => {
+                (StatusCode::TOO_MANY_REQUESTS, self.to_string())
+            },
             Self::EmailTaken | Self::LastWayIn => (StatusCode::CONFLICT, self.to_string()),
             Self::InvalidTrade(_)
             | Self::InvalidAccount(_)
@@ -224,13 +261,17 @@ mod tests {
     use axum::{
         body::{Body, to_bytes},
         http::{
-            HeaderValue, Method, Request,
+            HeaderMap, HeaderValue, Method, Request,
             header::{CONTENT_TYPE, COOKIE, SET_COOKIE},
         },
         middleware::map_request,
     };
     use serde_json::Value;
     use sqlx::postgres::PgPoolOptions;
+    use tokio::{
+        net::TcpListener,
+        sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    };
     use tower::ServiceExt;
 
     use super::*;
@@ -239,7 +280,7 @@ mod tests {
     async fn router(pool: PgPool) -> sqlx::Result<Router> {
         let options = pool.connect_options().as_ref().clone();
         let single = PgPoolOptions::new().max_connections(1).connect_with(options).await?;
-        let router = super::router(single, false, Oauth::default()).await?;
+        let router = super::router(single, false, Oauth::default(), None).await?;
         let cookie = sign_up(&router, "ana@example.com").await.1.unwrap();
 
         Ok(router.layer(map_request(move |mut request: Request<Body>| {
@@ -1508,7 +1549,7 @@ mod tests {
 
     #[sqlx::test(migrations = "../../migrations")]
     async fn only_shows_data_to_who_signed_in(pool: PgPool) {
-        let router = super::router(pool.clone(), false, Oauth::default()).await.unwrap();
+        let router = super::router(pool.clone(), false, Oauth::default(), None).await.unwrap();
         let get = async |uri: &str, cookie: Option<&str>| {
             ask(&router, Method::GET, uri, cookie, Value::Null).await.0
         };
@@ -1559,7 +1600,7 @@ mod tests {
 
     #[sqlx::test(migrations = "../../migrations")]
     async fn keeps_each_account_to_itself(pool: PgPool) {
-        let router = super::router(pool.clone(), true, Oauth::default()).await.unwrap();
+        let router = super::router(pool.clone(), true, Oauth::default(), None).await.unwrap();
         let itsa4 = asset(&pool, "ITSA4", "ITAUSA").await;
         let ana = sign_up(&router, "ana@example.com").await.1;
         let bia = sign_up(&router, "bia@example.com").await.1;
@@ -1575,7 +1616,7 @@ mod tests {
         assert_eq!(stolen, StatusCode::NOT_FOUND);
         let deleted = ask(&router, Method::DELETE, &uri, bia.as_deref(), Value::Null).await.0;
         assert_eq!(deleted, StatusCode::NOT_FOUND);
-        let taken = json!({ "name": "Bia", "email": "ana@example.com" });
+        let taken = json!({ "name": "Bia", "email": "ana@example.com", "current": "long enough" });
         let taken = ask(&router, Method::PUT, "/api/account", bia.as_deref(), taken).await.0;
         assert_eq!(taken, StatusCode::CONFLICT);
     }
@@ -1762,7 +1803,7 @@ mod tests {
             client.endpoints.token = format!("{site}/token");
             client.endpoints.user = format!("{site}/user");
             let oauth = Oauth { clients: vec![client], public_url: "http://here/".to_owned() };
-            super::router(pool.clone(), open, oauth).await.unwrap()
+            super::router(pool.clone(), open, oauth, None).await.unwrap()
         };
         let follow = async |router: &Router, uri: &str, cookies: &str| {
             let request = Request::get(uri).header(COOKIE, cookies).body(Body::empty()).unwrap();
@@ -1804,7 +1845,7 @@ mod tests {
         };
         assert_eq!(
             session(&first).await["account"],
-            json!({ "name": "ana", "email": "ana1@example.com", "has_password": false, "linked": ["github"] })
+            json!({ "name": "ana", "email": "ana1@example.com", "email_confirmed": true, "has_password": false, "linked": ["github"] })
         );
         let guess = json!({ "email": "ana1@example.com", "password": "none" });
         assert_eq!(
@@ -1866,7 +1907,7 @@ mod tests {
         sqlx::raw_sql(
             "insert into company (code, cnpj, cvm_code, name, subsector) values
                 ('WEGE', '1', 1, 'WEG', 'Máquinas'), ('TASA', '2', 2, 'TAURUS', 'Máquinas');
-            insert into issuer (code, checked_at, has_old_payouts) values ('WEGE', now(), true);
+            update asset set has_payout_history = true where ticker = 'WEGE3';
             insert into statement
             select code, ends_on, starts_on, false, profit * 10, profit * 4, profit * 2, profit,
                 0, 0, 0, 2000, 900, 600, 100, 300, 1000, 100, 0
@@ -1894,7 +1935,16 @@ mod tests {
         .unwrap();
         sqlx::query(
             "insert into payout (asset_id, kind, record_date, pay_date, per_unit)
-            values ($1, 'dividend', '2025-06-10', '2025-06-20', 2)",
+            values ($1, 'dividend', '2025-06-10', '2025-06-20', 2),
+                ($1, 'capital_return', '2025-06-10', '2025-06-20', 1)",
+        )
+        .bind(weg)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into allotment (asset_id, kind, ex_date, worth)
+            values ($1, 'shares', '2025-12-30', 3), ($1, 'right', '2025-12-30', 1)",
         )
         .bind(weg)
         .execute(&pool)
@@ -1906,6 +1956,11 @@ mod tests {
         assert_eq!(page["about"]["shares"], json!(200.0));
         assert_eq!(page["liquidity"], json!(2000.0));
         assert_eq!(page["days"][0]["price"], json!(10.0));
+        // five of price, one of dividend and two of what is not income, over ten
+        assert_eq!(page["days"][1]["growth"], json!(0.8));
+        assert_eq!(page["days"][1]["paid"], json!(3.0));
+        assert_eq!(page["days"][1]["rights"], json!(0.5));
+        assert_eq!(page["days"][1]["rights_growth"], json!(1.0625));
 
         // 200 shares at 15 over 100 + 45 - 20 of profit
         let now = &page["periods"][0];
@@ -1933,7 +1988,151 @@ mod tests {
         assert_eq!(other["payouts_known"], json!(false));
         assert_eq!(other["periods"][0]["indicators"]["dividend_yield"], Value::Null);
 
+        sqlx::raw_sql(
+            "insert into issuer (code, checked_at, has_old_payouts) values ('TASA', now(), true)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let other = fetch(&router, "/api/companies/TASA4").await;
+        assert_eq!(other["payouts_known"], json!(true));
+
         let unknown = Request::get("/api/companies/XXXX3").body(Body::empty()).unwrap();
         assert_eq!(send(&router, unknown).await.0, StatusCode::NOT_FOUND);
+    }
+
+    /// a server that sends its e-mails to the returned channel, as `(to, page)`
+    async fn mailing_router(pool: PgPool) -> (Router, UnboundedReceiver<(String, String)>) {
+        let (sender, inbox) = unbounded_channel();
+        let brevo = Router::new().route(
+            "/",
+            post(async move |headers: HeaderMap, Json(mail): Json<Value>| {
+                assert_eq!(headers["api-key"], "key");
+                assert_eq!(mail["sender"]["email"], "carcara@example.com");
+                let text = |value: &Value| value.as_str().unwrap().to_owned();
+                sender
+                    .send((text(&mail["to"][0]["email"]), text(&mail["htmlContent"])))
+                    .unwrap();
+                StatusCode::CREATED
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async { axum::serve(listener, brevo).await });
+        let mailer = Mailer {
+            endpoint,
+            ..Mailer::new("key".into(), "carcara@example.com".into(), "http://here/".into())
+        };
+
+        (super::router(pool, true, Oauth::default(), Some(mailer)).await.unwrap(), inbox)
+    }
+
+    fn token(page: &str, path: &str) -> String {
+        let link = format!("http://here/{path}#");
+        page.split_once(&link).unwrap().1.split('"').next().unwrap().to_owned()
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn recovers_a_forgotten_password_once(pool: PgPool) {
+        let (router, mut inbox) = mailing_router(pool.clone()).await;
+        let uri = "/api/password-reset";
+        let session = sign_up(&router, "ana@example.com").await.1;
+        inbox.recv().await.unwrap();
+        assert_eq!(fetch(&router, "/api/session").await["sends_email"], true);
+
+        let forget = async |email: &str| {
+            ask(&router, Method::POST, uri, None, json!({ "email": email })).await.0
+        };
+        assert_eq!(forget("nobody@example.com").await, StatusCode::NO_CONTENT);
+        assert!(inbox.try_recv().is_err());
+        for _ in 0..4 {
+            assert_eq!(forget(" ANA@example.com").await, StatusCode::NO_CONTENT);
+        }
+        let (to, page) = inbox.try_recv().unwrap();
+        assert_eq!(to, "ana@example.com");
+        let old = token(&page, "reset");
+        let new = token(&inbox.try_recv().unwrap().1, "reset");
+        inbox.try_recv().unwrap();
+        assert!(inbox.try_recv().is_err(), "no more than three at once");
+
+        let reset = async |token: &str, password: &str| {
+            let body = json!({ "token": token, "password": password });
+            ask(&router, Method::PUT, uri, None, body).await
+        };
+        assert_eq!(reset("guess", "brand new one").await, (StatusCode::GONE, None));
+        assert_eq!(reset(&new, "short").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        let confirm = json!({ "token": new });
+        let confirmed = ask(&router, Method::PUT, "/api/account/confirmation", None, confirm).await;
+        assert_eq!(confirmed.0, StatusCode::GONE, "a link only does what it was sent for");
+
+        let (status, fresh) = reset(&new, "brand new one").await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(inbox.recv().await.unwrap().1.contains("Sua senha mudou"));
+        for used in [&new, &old] {
+            assert_eq!(reset(used, "yet another one").await.0, StatusCode::GONE);
+        }
+        let get = async |cookie: Option<String>| {
+            ask(&router, Method::GET, "/api/positions", cookie.as_deref(), Value::Null)
+                .await
+                .0
+        };
+        assert_eq!(get(session).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(get(fresh).await, StatusCode::OK);
+        let credentials = json!({ "email": "ana@example.com", "password": "brand new one" });
+        let signed_in = ask(&router, Method::POST, "/api/session", None, credentials).await.0;
+        assert_eq!(signed_in, StatusCode::NO_CONTENT);
+
+        assert_eq!(forget("ana@example.com").await, StatusCode::NO_CONTENT);
+        let late = token(&inbox.try_recv().unwrap().1, "reset");
+        sqlx::query("update email_link set expires_at = now() - interval '1 second'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(reset(&late, "far too late").await.0, StatusCode::GONE);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn changes_the_email_once_the_new_one_is_confirmed(pool: PgPool) {
+        let (router, mut inbox) = mailing_router(pool.clone()).await;
+        let ana = sign_up(&router, "ana@example.com").await.1;
+        let account = async || -> (String, bool) {
+            sqlx::query_as("select email, email_confirmed from users")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        let confirm = async |token: &str| {
+            let uri = "/api/account/confirmation";
+            ask(&router, Method::PUT, uri, None, json!({ "token": token })).await.0
+        };
+        assert_eq!(account().await, ("ana@example.com".to_owned(), false));
+        let first = token(&inbox.recv().await.unwrap().1, "confirm");
+        assert_eq!(confirm(&first).await, StatusCode::NO_CONTENT);
+        assert_eq!(account().await, ("ana@example.com".to_owned(), true));
+
+        let change = async |email: &str, current: &str| {
+            let body = json!({ "name": "Ana", "email": email, "current": current });
+            ask(&router, Method::PUT, "/api/account", ana.as_deref(), body).await.0
+        };
+        assert_eq!(change("ana@example.com", "").await, StatusCode::NO_CONTENT);
+        assert_eq!(change("new@example.com", "a guess").await, StatusCode::UNAUTHORIZED);
+        assert!(inbox.try_recv().is_err());
+        assert_eq!(change("new@example.com", "long enough").await, StatusCode::ACCEPTED);
+        assert_eq!(account().await.0, "ana@example.com");
+        let (to, page) = inbox.recv().await.unwrap();
+        assert_eq!(to, "new@example.com");
+        assert_eq!(confirm(&token(&page, "confirm")).await, StatusCode::NO_CONTENT);
+        assert_eq!(account().await, ("new@example.com".to_owned(), true));
+        let (to, page) = inbox.recv().await.unwrap();
+        assert_eq!(to, "ana@example.com");
+        assert!(page.contains("mudou"));
+
+        assert_eq!(change("other@example.com", "long enough").await, StatusCode::ACCEPTED);
+        let pending = token(&inbox.recv().await.unwrap().1, "confirm");
+        let password = json!({ "current": "long enough", "new": "even longer" });
+        let uri = "/api/account/password";
+        ask(&router, Method::PUT, uri, ana.as_deref(), password).await;
+        assert_eq!(inbox.recv().await.unwrap().0, "new@example.com");
+        assert_eq!(confirm(&pending).await, StatusCode::GONE, "a new password cancels it");
     }
 }

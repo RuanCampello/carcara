@@ -10,12 +10,14 @@ import {
 } from "./components/layout/app-layout";
 import { NewTransaction } from "./features/transactions/new-transaction";
 import * as analysis from "./routes/analysis";
+import * as confirm from "./routes/confirm";
 import * as contributions from "./routes/contributions";
 import * as dashboard from "./routes/dashboard";
 import * as income from "./routes/income";
 import * as login from "./routes/login";
 import * as preferences from "./routes/preferences";
 import * as positions from "./routes/positions";
+import * as reset from "./routes/reset";
 import * as scores from "./routes/scores";
 import * as stock from "./routes/stock";
 import * as transactions from "./routes/transactions";
@@ -33,6 +35,8 @@ const loadStock: LoaderFunction = (args) =>
 
 const router = createBrowserRouter([
   { path: "/login", HydrateFallback: () => null, ErrorBoundary: Unreachable, ...login },
+  { path: "/reset", ...reset },
+  { path: "/confirm", ...confirm },
   {
     id: "app",
     loader: keepLoad("app", accountLoader),

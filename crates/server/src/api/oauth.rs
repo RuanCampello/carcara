@@ -262,6 +262,10 @@ async fn welcome(
             Err(Error::Database(error)) => return Err(error),
             Err(error) => unreachable!("opening an account does not fail with {error}"),
         };
+    sqlx::query("update users set email_confirmed = true where id = $1")
+        .bind(user_id)
+        .execute(&mut *transaction)
+        .await?;
     sqlx::query("insert into identity (provider, subject, user_id) values ($1, $2, $3)")
         .bind(provider)
         .bind(&person.subject)

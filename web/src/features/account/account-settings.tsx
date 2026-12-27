@@ -2,28 +2,56 @@ import { useState } from "react";
 import { useRevalidator, useSearchParams } from "react-router";
 import { Dialog, DialogActions, DialogError, DialogForm } from "@/components/dialog";
 import { Field } from "@/components/fields";
-import { changePassword, unlink, updateAccount, type Account, type Provider } from "./api";
+import {
+  changePassword,
+  resendConfirmation,
+  unlink,
+  updateAccount,
+  type Account,
+  type Provider,
+} from "./api";
 import { providers, refusal } from "./providers";
 import { useSubmit } from "./use-submit";
 
 const secondary =
   "h-9 cursor-pointer rounded-6 border border-strong px-3.5 font-semibold transition-colors hover:bg-raised";
 
-export function AccountSettings({ account, offered }: { account: Account; offered: Provider[] }) {
+export function AccountSettings({
+  account,
+  sendsEmail,
+  offered,
+}: {
+  account: Account;
+  sendsEmail: boolean;
+  offered: Provider[];
+}) {
   const { revalidate } = useRevalidator();
-  const { busy, error, submit } = useSubmit(revalidate);
+  /** the address that a link was sent to */
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const { busy, error, submit } = useSubmit(async () => {
+    setCurrent("");
+    if (sendsEmail && isNewEmail) {
+      setSentTo(email.trim());
+      setEmail(account.email);
+    }
+    await revalidate();
+  });
+  const confirmation = useSubmit(() => setSentTo(account.email));
+  const [current, setCurrent] = useState("");
   const [name, setName] = useState(account.name);
   const [email, setEmail] = useState(account.email);
   const [changing, setChanging] = useState(false);
 
-  const changed = name.trim() !== account.name || email.trim() !== account.email;
+  const isNewEmail = email.trim().toLowerCase() !== account.email;
+  const changed = name.trim() !== account.name || isNewEmail;
+  const refused = error ?? confirmation.error;
 
   return (
     <section className="rounded-10 border border-default bg-card p-5">
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          submit(() => updateAccount({ name, email }));
+          submit(() => updateAccount({ name, email, current }));
         }}
         className="flex flex-col gap-4"
       >
@@ -42,7 +70,39 @@ export function AccountSettings({ account, offered }: { account: Account; offere
           required
           onChange={(event) => setEmail(event.target.value)}
         />
-        <DialogError>{error}</DialogError>
+        {isNewEmail && account.has_password && (
+          <Field
+            label="Senha atual"
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            required
+            onChange={(event) => setCurrent(event.target.value)}
+          />
+        )}
+        {sentTo ? (
+          <p role="status" className="wrap-anywhere text-secondary">
+            Enviamos um link para <span className="text-primary">{sentTo}</span>.
+          </p>
+        ) : (
+          sendsEmail &&
+          !account.email_confirmed &&
+          !isNewEmail && (
+            <p className="text-secondary">
+              E-mail não confirmado.{" "}
+              <button
+                type="button"
+                disabled={confirmation.busy}
+                aria-busy={confirmation.busy}
+                onClick={() => confirmation.submit(resendConfirmation)}
+                className="cursor-pointer text-accent hover:underline disabled:opacity-40"
+              >
+                Enviar link
+              </button>
+            </p>
+          )
+        )}
+        <DialogError>{asCurrent(refused)}</DialogError>
         <div className="flex gap-2">
           <button
             type="submit"
@@ -63,6 +123,11 @@ export function AccountSettings({ account, offered }: { account: Account; offere
       )}
     </section>
   );
+}
+
+/** here only the password can be wrong */
+function asCurrent(error: string | null) {
+  return error?.startsWith("E-mail ou senha") ? "A senha atual não é essa." : error;
 }
 
 function Connections({ account, offered }: { account: Account; offered: Provider[] }) {
@@ -139,9 +204,7 @@ function PasswordDialog({ hasPassword, onClose }: { hasPassword: boolean; onClos
           help="Pelo menos 8 caracteres"
           onChange={(event) => setPassword(event.target.value)}
         />
-        <DialogError>
-          {error?.startsWith("E-mail") ? "A senha atual não é essa." : error}
-        </DialogError>
+        <DialogError>{asCurrent(error)}</DialogError>
         <DialogActions
           confirm={hasPassword ? "Trocar" : "Criar"}
           disabled={(hasPassword && !current) || password.length < 8}
