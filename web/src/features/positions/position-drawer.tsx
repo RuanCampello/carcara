@@ -32,7 +32,8 @@ import {
   formatShortDate,
 } from "@/lib/format";
 import { exampleDetails } from "./example";
-import { fetchDetails, type AssetClass, type Holding, type PositionDetails } from "./api";
+import { fetchDetails, type Holding, type PositionDetails } from "./api";
+import { daysToCash, formatLiquidity } from "./liquidity";
 import type { Category, Position, Subclass } from "./portfolio";
 import { PriceChart } from "./price-chart";
 
@@ -236,7 +237,7 @@ function Details({
               </>
             )}
             <Datum label="Liquidez" loading={!hasUnits && loading}>
-              {liquidityOf(subclass.class, hasUnits, term?.liquidity_days)}
+              {formatLiquidity(daysToCash(subclass.class, hasUnits, term?.liquidity_days))}
             </Datum>
           </dl>
           <dl className="sm:pl-6">
@@ -294,17 +295,6 @@ function Details({
       {details !== "failed" && <Past details={loaded} hasUnits={hasUnits} />}
     </div>
   );
-}
-
-/** how long the money takes to come after a sale */
-function liquidityOf(assetClass: AssetClass, hasUnits: boolean, days?: number | null) {
-  if (!hasUnits) {
-    if (days === undefined) return null;
-    return days === null ? "No vencimento" : `D+${days}`;
-  }
-  if (assetClass === "crypto") return "D+0";
-  if (assetClass === "fund") return null;
-  return assetClass.startsWith("fixed") ? "D+1" : "D+2";
 }
 
 const pasts = { trades: "Histórico", income: "Proventos" };

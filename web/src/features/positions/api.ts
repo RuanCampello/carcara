@@ -1,5 +1,6 @@
 import type { Snapshot } from "@/features/dashboard/api";
 import type { Income } from "@/features/income/api";
+import type { Indicators } from "@/features/stocks/api";
 import type { CorporateEvent, Trade } from "@/features/transactions/api";
 
 export type AssetClass =
@@ -45,6 +46,33 @@ export type Holding = {
 export async function fetchHoldings(signal: AbortSignal): Promise<Holding[]> {
   const response = await fetch("/api/positions", { signal });
   if (!response.ok) throw new Error(`GET /api/positions answered ${response.status}`);
+  return response.json();
+}
+
+/** what the table can tell about a position, besides what it is worth */
+export type Figures = {
+  asset_id: number;
+  time_weighted: number;
+  money_weighted: number | null;
+  /** of the last 12 months, like the next two */
+  volatility: number | null;
+  sharpe: number | null;
+  /** what a unit paid, held then or not, before taxes */
+  paid_per_unit: number;
+  /** what the user was paid until today, after taxes */
+  received: string;
+  received_lately: string;
+  first_bought_on: string | null;
+  matures_on: string | null;
+  /** null when it only pays at maturity */
+  liquidity_days: number | null;
+  /** only of stocks */
+  indicators: Indicators | null;
+};
+
+export async function fetchFigures(signal: AbortSignal): Promise<Figures[]> {
+  const response = await fetch("/api/positions/figures", { signal });
+  if (!response.ok) throw new Error(`GET /api/positions/figures answered ${response.status}`);
   return response.json();
 }
 

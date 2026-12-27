@@ -132,6 +132,15 @@ impl Income {
         self.asset.id
     }
 
+    /// or the record date, when all that is known is that it was paid
+    pub const fn paid_on(&self) -> Option<NaiveDate> {
+        if self.settled {
+            Some(self.record_date)
+        } else {
+            self.pay_date
+        }
+    }
+
     pub fn net(&self) -> Decimal {
         self.gross - self.tax
     }

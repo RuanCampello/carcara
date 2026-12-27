@@ -18,7 +18,10 @@ use chrono::{Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use sqlx::PgConnection;
-use std::{cmp::Reverse, collections::VecDeque};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, VecDeque},
+};
 
 /// everything about one asset the user has traded, empty for any other
 #[derive(Serialize)]
@@ -39,13 +42,21 @@ pub struct Details {
 
 /// restated, like what a unit paid, as if every later split and bonus had already happened
 #[derive(Serialize)]
-struct Close {
+pub struct Close {
     on: NaiveDate,
     price: f64,
     /// what one real put in it on the first day became, with what it paid put back in
-    growth: f64,
+    pub growth: f64,
     /// and what it became at the CDI
-    cdi: f64,
+    pub cdi: f64,
+}
+
+/// how an asset did over some time, held then or not
+#[derive(Default)]
+pub struct Lately {
+    pub closes: Vec<Close>,
+    /// before taxes
+    pub paid_per_unit: f64,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -75,64 +86,10 @@ pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> 
     let today = today();
     let since = today - Months::new(12);
 
-    let splits: Vec<(NaiveDate, f64)> = sqlx::query_as(
-        "select ex_date, denominator::float8 / numerator
-        from corporate_event
-        where asset_id = $1 and ex_date > $2",
-    )
-    .bind(asset_id)
-    .bind(since)
-    .fetch_all(&mut *connection)
-    .await?;
-    let splits: Vec<_> =
-        splits.into_iter().map(|(ex_date, ratio)| Split { ex_date, ratio }).collect();
-
-    let closes: Vec<(NaiveDate, f64)> = sqlx::query_as(
-        "select quoted_on, close::float8
-        from quote
-        where asset_id = $1 and quoted_on >= $2
-        order by quoted_on",
-    )
-    .bind(asset_id)
-    .bind(since)
-    .fetch_all(&mut *connection)
-    .await?;
-
-    let paid: Vec<(NaiveDate, f64)> = sqlx::query_as(
-        "select record_date, per_unit::float8
-        from payout
-        where asset_id = $1 and record_date > $2 and record_date <= $3
-            and kind in ('dividend', 'jcp', 'fii_income', 'interest')",
-    )
-    .bind(asset_id)
-    .bind(since)
-    .bind(today)
-    .fetch_all(&mut *connection)
-    .await?;
-
-    let given: Vec<(NaiveDate, f64)> = sqlx::query_as(
-        "select ex_date - 1, worth::float8 from allotment
-        where asset_id = $1 and kind = 'shares' and ex_date > $2
-        union all
-        select record_date, per_unit::float8 from payout
-        where asset_id = $1 and kind = 'capital_return' and record_date > $2",
-    )
-    .bind(asset_id)
-    .bind(since)
-    .fetch_all(&mut *connection)
-    .await?;
-
-    let indices = Indices {
-        cdi: fixed_income::points(&mut connection, "cdi", since).await?,
-        ipca: Vec::new(),
-    };
-    let restated = |amounts: Vec<(NaiveDate, f64)>| -> Vec<_> {
-        amounts
-            .into_iter()
-            .map(|(on, amount)| (on, restate(&splits, on, amount)))
-            .collect()
-    };
-    let (closes, paid, given) = (restated(closes), restated(paid), restated(given));
+    let Lately { closes, paid_per_unit } = lately(&mut connection, &[asset_id], since, today)
+        .await?
+        .remove(&asset_id)
+        .unwrap_or_default();
 
     let term = sqlx::query_as(
         "select matures_on, liquidity_days::int4 from fixed_income where asset_id = any($1)
@@ -153,11 +110,92 @@ pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> 
         income: income::received(&mut connection, &events).await?,
         history: history::of_asset(&mut connection, api.user_id, asset_id).await?,
         events: corporate_events::applied(&mut connection, api.user_id, &events).await?,
-        paid_per_unit: paid.iter().map(|(_, paid)| paid).sum(),
-        closes: grown(&closes, &[paid, given].concat(), &indices),
+        paid_per_unit,
+        closes,
         term,
         redemption,
     }))
+}
+
+pub async fn lately(
+    connection: &mut PgConnection,
+    asset_ids: &[i64],
+    since: NaiveDate,
+    today: NaiveDate,
+) -> sqlx::Result<BTreeMap<i64, Lately>> {
+    let rows: Vec<(i64, NaiveDate, f64)> = sqlx::query_as(
+        "select asset_id, ex_date, denominator::float8 / numerator
+        from corporate_event
+        where asset_id = any($1) and ex_date > $2",
+    )
+    .bind(asset_ids)
+    .bind(since)
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut splits: BTreeMap<i64, Vec<Split>> = BTreeMap::new();
+    for (asset_id, ex_date, ratio) in rows {
+        splits.entry(asset_id).or_default().push(Split { ex_date, ratio });
+    }
+
+    let closes: Vec<(i64, NaiveDate, f64)> = sqlx::query_as(
+        "select asset_id, quoted_on, close::float8
+        from quote
+        where asset_id = any($1) and quoted_on >= $2
+        order by quoted_on",
+    )
+    .bind(asset_ids)
+    .bind(since)
+    .fetch_all(&mut *connection)
+    .await?;
+
+    let paid: Vec<(i64, NaiveDate, f64)> = sqlx::query_as(
+        "select asset_id, record_date, per_unit::float8
+        from payout
+        where asset_id = any($1) and record_date > $2 and record_date <= $3
+            and kind in ('dividend', 'jcp', 'fii_income', 'interest')",
+    )
+    .bind(asset_ids)
+    .bind(since)
+    .bind(today)
+    .fetch_all(&mut *connection)
+    .await?;
+
+    let given: Vec<(i64, NaiveDate, f64)> = sqlx::query_as(
+        "select asset_id, ex_date - 1, worth::float8 from allotment
+        where asset_id = any($1) and kind = 'shares' and ex_date > $2
+        union all
+        select asset_id, record_date, per_unit::float8 from payout
+        where asset_id = any($1) and kind = 'capital_return' and record_date > $2",
+    )
+    .bind(asset_ids)
+    .bind(since)
+    .fetch_all(&mut *connection)
+    .await?;
+
+    let indices = Indices {
+        cdi: fixed_income::points(connection, "cdi", since).await?,
+        ipca: Vec::new(),
+    };
+    let restated = |amounts: Vec<(i64, NaiveDate, f64)>| {
+        let mut by_asset: BTreeMap<i64, Vec<(NaiveDate, f64)>> = BTreeMap::new();
+        for (asset_id, on, amount) in amounts {
+            let splits = splits.get(&asset_id).map(Vec::as_slice).unwrap_or_default();
+            by_asset.entry(asset_id).or_default().push((on, restate(splits, on, amount)));
+        }
+        by_asset
+    };
+    let (mut closes, mut paid, mut given) = (restated(closes), restated(paid), restated(given));
+
+    Ok(asset_ids
+        .iter()
+        .map(|id| {
+            let closes = closes.remove(id).unwrap_or_default();
+            let mut left = paid.remove(id).unwrap_or_default();
+            let paid_per_unit = left.iter().map(|(_, paid)| paid).sum();
+            left.append(&mut given.remove(id).unwrap_or_default());
+            (*id, Lately { closes: grown(&closes, &left, &indices), paid_per_unit })
+        })
+        .collect())
 }
 
 /// a payout leaves the price on the first close after its record date

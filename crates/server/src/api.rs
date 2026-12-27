@@ -5,6 +5,7 @@ mod companies;
 mod corporate_events;
 mod details;
 mod export;
+mod figures;
 mod fixed_income;
 mod history;
 mod imports;
@@ -163,6 +164,7 @@ pub async fn router(
         )
         .route("/api/maturities", get(maturities::list))
         .route("/api/positions", get(positions::list))
+        .route("/api/positions/figures", get(figures::list))
         .route("/api/positions/{asset_id}", get(details::show))
         .route("/api/history", get(history::list))
         .route("/api/history/contributions", get(history::contributions))
@@ -516,6 +518,32 @@ mod tests {
         }
         // 100 and then 120 became 240, which fell to 180
         assert!((days[2]["growth"].as_f64().unwrap() - 9.0 / 11.0).abs() < 1e-9);
+
+        sqlx::query(
+            "insert into payout (asset_id, kind, record_date, pay_date, settled, per_unit)
+            values ($1, 'dividend', current_date - 500, null, true, 1),
+                ($1, 'dividend', current_date - 40, null, true, 2),
+                ($1, 'jcp', current_date - 30, current_date - 5, false, 2),
+                ($1, 'dividend', current_date - 20, current_date + 5, false, 7)",
+        )
+        .bind(wege3)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let figures = fetch(&router, "/api/positions/figures").await;
+        assert_eq!(figures.as_array().unwrap().len(), 2);
+        let of =
+            |id: i64| figures.as_array().unwrap().iter().find(|one| one["asset_id"] == id).unwrap();
+        assert!((of(itsa4)["time_weighted"].as_f64().unwrap() + 2.0 / 11.0).abs() < 1e-9);
+        // bought at 40 a day after the other one, and at 50 on the next
+        assert!((of(wege3)["time_weighted"].as_f64().unwrap() - 0.25).abs() < 1e-9);
+        assert!((of(wege3)["money_weighted"].as_f64().unwrap() - 0.25).abs() < 1e-5);
+        assert_eq!(of(wege3)["first_bought_on"], "2026-01-06");
+        assert_eq!(of(wege3)["indicators"], Value::Null);
+        // before it was bought, after it was paid, and still to come
+        assert_eq!(of(wege3)["received"], "3.65");
+        assert_eq!(of(wege3)["received_lately"], "3.65");
+        assert_eq!(of(wege3)["paid_per_unit"], json!(11.0));
     }
 
     #[sqlx::test(migrations = "../../migrations")]

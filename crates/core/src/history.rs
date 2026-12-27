@@ -33,6 +33,13 @@ pub struct Day {
     pub received: f64,
 }
 
+/// how much of a year a growth is told over, in business days
+const BUSINESS_DAYS: f64 = 252.0;
+/// with fewer than this, how much something swings says nothing
+const FEWEST_DAYS: usize = 20;
+/// past this there is no rate to find
+const MOST_GROWTH: f64 = 1e6;
+
 /// what is held of one asset at the end of each of the days, which are sorted and have to
 /// include every date of the events
 /// before its first close, an asset is worth what was last paid for it
@@ -66,6 +73,67 @@ pub fn time_weighted(days: &[Day]) -> Vec<f64> {
             growth
         })
         .collect()
+}
+
+/// what the money put in grew by from the first day to the last, going by when it was put in
+/// `None` when no rate explains what it became
+pub fn money_weighted(dates: &[NaiveDate], days: &[Day]) -> Option<f64> {
+    let (first, last) = (*dates.first()?, *dates.last()?);
+    let whole = (last - first).num_days() as f64;
+    let value = days.last()?.value;
+    if whole == 0.0 {
+        return None;
+    }
+
+    let flows: Vec<_> = dates
+        .iter()
+        .zip(days)
+        .map(|(&on, day)| (day.bought - day.received, (last - on).num_days() as f64 / whole))
+        .filter(|(flow, _)| *flow != 0.0)
+        .collect();
+    let excess = |growth: f64| {
+        flows.iter().map(|(flow, part)| flow * growth.powf(*part)).sum::<f64>() - value
+    };
+
+    let (mut low, mut high) = (0.0, 1.0);
+    while excess(high) < 0.0 {
+        high *= 2.0;
+        if high > MOST_GROWTH {
+            return None;
+        }
+    }
+    if excess(low) > 0.0 {
+        return None;
+    }
+    while high - low > 1e-6 {
+        let middle = f64::midpoint(low, high);
+        if excess(middle) > 0.0 {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+
+    Some(low - 1.0)
+}
+
+/// how much something swings in a year, or `None` when there are too few days to tell
+pub fn volatility(growth: &[f64]) -> Option<f64> {
+    (growth.len() > FEWEST_DAYS).then(|| deviation(&changes(growth)) * BUSINESS_DAYS.sqrt())
+}
+
+/// what was earned above the CDI for each point of swing
+pub fn sharpe(growth: &[f64], cdi: &[f64]) -> Option<f64> {
+    if growth.len() <= FEWEST_DAYS {
+        return None;
+    }
+    let excess: Vec<_> = changes(growth)
+        .iter()
+        .zip(changes(cdi))
+        .map(|(change, free)| change - free)
+        .collect();
+    let swing = deviation(&excess);
+    (swing != 0.0).then(|| mean(&excess) / swing * BUSINESS_DAYS.sqrt())
 }
 
 /// how much of the growth of the whole, in the same unit as `growth - 1`, came from one part of it
@@ -200,6 +268,20 @@ impl Terms {
     }
 }
 
+fn changes(growth: &[f64]) -> Vec<f64> {
+    growth.windows(2).map(|pair| pair[1] / pair[0] - 1.0).collect()
+}
+
+fn mean(values: &[f64]) -> f64 {
+    values.iter().sum::<f64>() / values.len() as f64
+}
+
+fn deviation(values: &[f64]) -> f64 {
+    let mean = mean(values);
+    let squares: f64 = values.iter().map(|value| (value - mean).powi(2)).sum();
+    (squares / (values.len() - 1) as f64).sqrt()
+}
+
 fn float(value: Decimal) -> f64 {
     value.to_f64().expect("every decimal has a nearest float")
 }
@@ -259,6 +341,39 @@ mod tests {
 
         let pairs: Vec<_> = worth.iter().map(|worth| (worth.value, worth.cost)).collect();
         assert_eq!(pairs, [(80.0, 80.0), (90.0, 80.0), (100.0, 80.0), (0.0, 0.0)]);
+    }
+
+    #[test]
+    fn counts_when_the_money_was_put_in() {
+        let dates = ["2026-01-05", "2026-01-15", "2026-01-25"].map(date);
+        let day = |value, bought| Day { value, bought, received: 0.0 };
+
+        // 100 for the whole time and 100 for half of it: 100x + 100x^(1/2) = 231
+        let returned =
+            money_weighted(&dates, &[day(100.0, 100.0), day(210.0, 100.0), day(231.0, 0.0)]);
+        let growth = 1.0 + returned.unwrap();
+        assert!((100.0 * growth + 100.0 * growth.sqrt() - 231.0).abs() < 1e-3);
+
+        assert_eq!(money_weighted(&dates[..1], &[day(100.0, 100.0)]), None);
+    }
+
+    #[test]
+    fn tells_swings_only_with_enough_days() {
+        let cdi: Vec<_> = (0..30).map(|day| 1.0005_f64.powi(day)).collect();
+        let swinging: Vec<_> = (0..30)
+            .map(|day| {
+                if day % 2 == 0 {
+                    1.0
+                } else {
+                    1.1
+                }
+            })
+            .collect();
+
+        assert_eq!(volatility(&swinging[..20]), None);
+        assert_eq!(sharpe(&cdi, &cdi), None);
+        assert!(volatility(&swinging).unwrap() > 1.0);
+        assert!(sharpe(&swinging, &cdi).is_some());
     }
 
     #[test]

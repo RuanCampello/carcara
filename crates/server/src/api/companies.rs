@@ -196,7 +196,7 @@ struct ShownIndicators {
 
 #[derive(Serialize)]
 #[serde(transparent)]
-struct Shown(#[serde(with = "ShownIndicators")] Indicators);
+pub struct Shown(#[serde(with = "ShownIndicators")] Indicators);
 
 #[derive(Deserialize)]
 pub struct Compared {
@@ -394,6 +394,21 @@ pub async fn compare(
         .iter()
         .filter_map(|ticker| companies.get(&ticker[..4])?.peer(Some(ticker), today()));
     Ok(Json(peers.collect()))
+}
+
+/// of now, by ticker, without the stocks whose companies have no reports
+pub async fn indicators(
+    connection: &mut PgConnection,
+    tickers: &[&str],
+) -> sqlx::Result<BTreeMap<String, Shown>> {
+    let codes: BTreeSet<_> = tickers.iter().map(|ticker| ticker[..4].to_owned()).collect();
+    let companies = load(connection, &codes.into_iter().collect::<Vec<_>>(), None).await?;
+
+    Ok(tickers
+        .iter()
+        .filter_map(|ticker| companies.get(&ticker[..4])?.peer(Some(ticker), today()))
+        .map(|peer| (peer.ticker, peer.indicators))
+        .collect())
 }
 
 /// prices are only loaded for today, or for the end of every year too of the company in `whole`

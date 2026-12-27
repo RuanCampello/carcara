@@ -154,6 +154,27 @@ pub async fn of_asset(
         .collect())
 }
 
+/// what each asset ever held returned since its first trade, by time and then by money
+pub async fn returns(
+    connection: &mut PgConnection,
+    user_id: i64,
+) -> Result<BTreeMap<i64, (f64, Option<f64>)>> {
+    let Some(ledger) = Ledger::load(connection, user_id, None).await? else {
+        return Ok(BTreeMap::new());
+    };
+
+    Ok(ledger
+        .assets
+        .iter()
+        .map(|(asset_id, days)| {
+            let first = days.iter().position(|day| day.bought > 0.0).unwrap_or(0);
+            let (dates, days) = (&ledger.dates[first..], &days[first..]);
+            let by_time = history::time_weighted(days).last().map_or(0.0, |growth| growth - 1.0);
+            (*asset_id, (by_time, history::money_weighted(dates, days)))
+        })
+        .collect())
+}
+
 /// what one real put in an index on the first day became by each of them
 async fn benchmark(
     connection: &mut PgConnection,

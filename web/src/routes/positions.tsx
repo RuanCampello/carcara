@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useLoaderData, type LoaderFunctionArgs } from "react-router";
 import { Notice, RetryButton, Title } from "@/components/page";
 import { AllocationLayers } from "@/features/positions/allocation-layers";
-import { fetchHoldings } from "@/features/positions/api";
+import { fetchFigures, fetchHoldings } from "@/features/positions/api";
 import { exampleHoldings } from "@/features/positions/example";
 import { buildPortfolio, findPosition } from "@/features/positions/portfolio";
 import { PositionDrawer } from "@/features/positions/position-drawer";
@@ -13,16 +13,17 @@ import { fetchTargets } from "@/features/targets/api";
 import { IdealAllocation } from "@/features/targets/ideal-allocation";
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const [holdings, targets, scores] = await Promise.all([
+  const [holdings, targets, scores, figures] = await Promise.all([
     fetchHoldings(request.signal),
     fetchTargets(request.signal),
     fetchScores(request.signal),
+    fetchFigures(request.signal),
   ]);
-  return { holdings, targets, scores };
+  return { holdings, targets, scores, figures };
 }
 
 export function Component() {
-  const { holdings: loaded, targets, scores } = useLoaderData<typeof loader>();
+  const { holdings: loaded, targets, scores, figures } = useLoaderData<typeof loader>();
   const holdings = useLiveHoldings(loaded);
   const showExample = import.meta.env.DEV && holdings.length === 0;
   const portfolio = buildPortfolio(showExample ? exampleHoldings() : holdings, targets, scores);
@@ -43,6 +44,7 @@ export function Component() {
           {portfolio.value > 0 && <AllocationLayers portfolio={portfolio} />}
           <PositionsTable
             portfolio={portfolio}
+            figures={figures}
             onDetail={(id) => {
               setDetailed(id);
               setOpen(true);

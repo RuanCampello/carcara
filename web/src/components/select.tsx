@@ -1,5 +1,5 @@
 import { CaretDownIcon, CheckIcon } from "@phosphor-icons/react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { Popup, usePopup } from "./popup";
 
 /** one choice out of a list that would take too much room in sight */
@@ -8,12 +8,14 @@ export function Select<Value extends string | number>({
   options,
   value,
   onChange,
+  icon,
   className = "h-9 gap-2 rounded-6 border border-strong bg-card px-3 hover:bg-raised",
 }: {
   label: string;
   options: { value: Value; label: string }[];
   value: Value;
   onChange: (value: Value) => void;
+  icon?: ReactNode;
   className?: string;
 }) {
   const { anchor, open, opens, close, popup } = usePopup<HTMLButtonElement>();
@@ -28,6 +30,7 @@ export function Select<Value extends string | number>({
         aria-label={`${label}: ${chosen?.label}`}
         className={`group flex cursor-pointer items-center justify-between tabular-nums outline-offset-2 transition-colors focus-visible:outline-2 focus-visible:outline-accent ${className}`}
       >
+        {icon}
         <span className="truncate">{chosen?.label}</span>
         <CaretDownIcon
           size={12}
