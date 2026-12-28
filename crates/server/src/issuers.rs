@@ -61,7 +61,8 @@ const PAGE_SIZE: u32 = 120;
 /// after so many failures in a row b3 is taken to be down
 const PATIENCE: usize = 3;
 /// b3 only tells the last event of each kind, so these are the ones before, each on a day that its
-/// prices mark as ex, with the ratio that the company told CVM or, for a few, that Yahoo has
+/// prices mark as ex, with the ratio that the company told CVM or that Yahoo has, and before 2007
+/// at times only the round one that the prices of the day show
 /// each line is the ticker at the time of writing, the kind, the day and the ratio
 const MISSED_EVENTS: &str = include_str!("missed_events.csv");
 /// for how long old payouts are asked for, as b3 takes from a blink to half a minute with each company
