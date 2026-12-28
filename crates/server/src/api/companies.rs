@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, Query},
 };
 use carcara_core::{
-    accrual::{Indices, Terms, Yield},
+    accrual::{Indices, Terms, Yield, inflation},
     fundamentals::{self, Balance, Earned, GROWTH_YEARS, Indicators, Market, Statement},
 };
 use chrono::{Datelike, Months, NaiveDate, TimeDelta};
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    mem,
     ops::Range,
 };
 
@@ -99,7 +100,7 @@ struct Paid {
     per_unit: f64,
 }
 
-/// one day, or the last one of a week when it is more than a year ago
+/// one day, or the last of a week and the first of a month when it is more than a year ago
 #[derive(Serialize)]
 struct Day {
     on: NaiveDate,
@@ -889,7 +890,7 @@ async fn days(
         ipca: Vec::new(),
     };
     let closes_of_ibovespa = fixed_income::points(connection, "ibovespa", first).await?;
-    let ipca = fixed_income::points(connection, "ipca", first).await?;
+    let ipca = fixed_income::points(connection, "ipca", first.with_day(1).unwrap()).await?;
     let dates: Vec<_> = closes.iter().map(|(on, _)| *on).collect();
     let cdi = Terms {
         yields: Yield::Cdi { percent: Decimal::ONE_HUNDRED, spread: Decimal::ZERO },
@@ -900,13 +901,12 @@ async fn days(
 
     let mut ibovespa = closes_of_ibovespa.iter().peekable();
     let mut ibovespa_now = None;
-    // the inflation of a month is only known, and felt, once it is over
-    let mut ipca = ipca.iter().filter(|month| month.on >= first.with_day(1).unwrap()).peekable();
     let mut paid = paid.iter().filter(|paid| paid.record_date >= first).peekable();
     let mut given = given.iter().filter(|given| given.record_date >= first).peekable();
     let (mut prices, mut growth, mut received) = (1.0, 1.0, 0.0);
     let (mut rights_growth, mut rights) = (1.0, 0.0);
     let mut last = None;
+    let mut priced_on = first;
     let mut days = Vec::with_capacity(closes.len());
 
     for ((on, close), cdi) in closes.into_iter().zip(cdi) {
@@ -933,9 +933,7 @@ async fn days(
         while let Some(point) = ibovespa.next_if(|point| point.on <= on) {
             ibovespa_now = Some(float(point.value));
         }
-        while let Some(month) = ipca.next_if(|month| month.on < on.with_day(1).unwrap()) {
-            prices *= 1.0 + float(month.value) / 100.0;
-        }
+        prices *= inflation(&ipca, mem::replace(&mut priced_on, on), on).map_or(1.0, float);
         days.push(Day {
             on,
             price: rounded(price),
@@ -952,17 +950,19 @@ async fn days(
     Ok(thinned(days, today() - Months::new(12)))
 }
 
-/// only the last day of each week before `since`
-fn thinned(days: Vec<Day>, since: NaiveDate) -> Vec<Day> {
-    let next: Vec<_> = days.iter().skip(1).map(|day| day.on.iso_week()).collect();
-    days.into_iter()
-        .enumerate()
-        .filter(|(index, day)| {
-            let ends_week = next.get(*index).is_none_or(|next| *next != day.on.iso_week());
-            *index == 0 || day.on >= since || ends_week
-        })
-        .map(|(_, day)| day)
-        .collect()
+/// only the last day of each week and the first of each month before `since`
+fn thinned(mut days: Vec<Day>, since: NaiveDate) -> Vec<Day> {
+    let dates: Vec<_> = days.iter().map(|day| day.on).collect();
+    let mut index = 0_usize;
+    days.retain(|&Day { on, .. }| {
+        let before = index.checked_sub(1).map(|before| dates[before]);
+        let next = dates.get(index + 1);
+        index += 1;
+        let starts_month = before.is_none_or(|before| before.with_day(1) != on.with_day(1));
+        let ends_week = next.is_none_or(|next| next.iso_week() != on.iso_week());
+        on >= since || starts_month || ends_week
+    });
+    days
 }
 
 /// six digits are more than a chart can show
@@ -1037,6 +1037,28 @@ mod tests {
 
     fn day(on: &str) -> NaiveDate {
         on.parse().unwrap()
+    }
+
+    #[test]
+    fn keeps_the_days_when_months_start() {
+        let days = ["2020-01-29", "2020-01-30", "2020-01-31", "2020-02-03", "2020-02-04"]
+            .into_iter()
+            .chain(["2020-02-07", "2020-02-10", "2020-02-11"])
+            .map(|on| Day {
+                on: day(on),
+                price: 1.0,
+                growth: 1.0,
+                paid: 0.0,
+                rights_growth: 1.0,
+                rights: 0.0,
+                cdi: 1.0,
+                ibovespa: None,
+                ipca: 1.0,
+            })
+            .collect();
+        let kept: Vec<_> =
+            thinned(days, day("2020-02-11")).iter().map(|day| day.on.to_string()).collect();
+        assert_eq!(kept, ["2020-01-29", "2020-01-31", "2020-02-03", "2020-02-07", "2020-02-11"]);
     }
 
     /// a company that reported so many shares on each day, and told the capital apart

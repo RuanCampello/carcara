@@ -118,7 +118,7 @@ fn yearly(rate: Decimal, business_days: u32) -> Option<Decimal> {
 
 /// each month's change is spread over its calendar days, and a month without one of its own
 /// repeats the last published
-fn inflation(ipca: &[Point], mut from: NaiveDate, end: NaiveDate) -> Option<Decimal> {
+pub fn inflation(ipca: &[Point], mut from: NaiveDate, end: NaiveDate) -> Option<Decimal> {
     if ipca.is_empty() {
         return None;
     }

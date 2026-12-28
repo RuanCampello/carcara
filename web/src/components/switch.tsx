@@ -16,7 +16,7 @@ export function Switch({
       data-tip={hint}
       className="flex cursor-pointer items-center justify-between gap-4 has-disabled:cursor-default has-disabled:text-secondary"
     >
-      {label}
+      <span className={hint && "cursor-help"}>{label}</span>
       <input
         type="checkbox"
         role="switch"

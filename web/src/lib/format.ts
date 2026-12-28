@@ -8,6 +8,7 @@ const share = new Intl.NumberFormat("pt-BR", {
   style: "percent",
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
+  signDisplay: "negative",
 });
 const exactShare = new Intl.NumberFormat("pt-BR", {
   style: "percent",
