@@ -2229,6 +2229,48 @@ mod tests {
         );
     }
 
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn tells_history_by_business_days_and_where_the_cdi_stops(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let bitcoin = asset(&pool, "BTC", "Bitcoin").await;
+        // the 12th was a holiday and the cdi of the 14th is not out
+        sqlx::query(
+            "insert into quote (asset_id, quoted_on, close) values
+                ($1, '2026-10-09', 100), ($1, '2026-10-10', 105), ($1, '2026-10-12', 110),
+                ($1, '2026-10-13', 120), ($1, '2026-10-14', 130)",
+        )
+        .bind(bitcoin)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into index_point (code, point_on, value)
+            values ('cdi', '2026-10-09', 0.05), ('cdi', '2026-10-13', 0.05)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let buy = json!({ "asset_id": bitcoin, "side": "buy", "traded_on": "2026-10-09",
+            "quantity": "1", "price": "100" });
+        assert_eq!(trade(&router, buy).await.0, StatusCode::CREATED);
+
+        let history = fetch(&router, "/api/history").await;
+        let days: Vec<_> = history
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|day| (&day["on"], &day["value"], &day["cdi_published"]))
+            .collect();
+        assert_eq!(
+            days,
+            [
+                (&json!("2026-10-09"), &json!(100.0), &json!(true)),
+                (&json!("2026-10-13"), &json!(120.0), &json!(true)),
+                (&json!("2026-10-14"), &json!(130.0), &json!(false)),
+            ]
+        );
+    }
+
     /// a server that sends its e-mails to the returned channel, as `(to, page)`
     async fn mailing_router(pool: PgPool) -> (Router, UnboundedReceiver<(String, String)>) {
         let (sender, inbox) = unbounded_channel();

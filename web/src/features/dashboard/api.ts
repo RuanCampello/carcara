@@ -8,6 +8,8 @@ export type Snapshot = {
   /** what one real became since the first trade, whatever was put in or taken out */
   growth: number;
   cdi: number;
+  /** false while the CDI of the day is not out, when `cdi` is still the one of the last day it was */
+  cdi_published: boolean;
   /** null when the index did not exist yet on the first trade */
   ibovespa: number | null;
   idiv: number | null;

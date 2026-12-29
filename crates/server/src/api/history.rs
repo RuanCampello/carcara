@@ -24,6 +24,8 @@ pub struct Snapshot {
     growth: f64,
     /// what the same real would be at the CDI
     cdi: f64,
+    /// if the CDI of the day is not out yet, `cdi` is still the one of the last day it was
+    cdi_published: bool,
     /// and in each index of B3, unless it started later
     ibovespa: Option<f64>,
     idiv: Option<f64>,
@@ -74,6 +76,7 @@ pub async fn list(api: Api) -> Result<Json<Vec<Snapshot>>> {
     let Ledger { dates, costs, indices, .. } = ledger;
 
     let growth = history::time_weighted(&days);
+    let published = indices.cdi.last().map(|point| point.on);
     let cdi = Terms {
         yields: Yield::Cdi { percent: Decimal::ONE_HUNDRED, spread: Decimal::ZERO },
         matures_on: NaiveDate::MAX,
@@ -90,6 +93,7 @@ pub async fn list(api: Api) -> Result<Json<Vec<Snapshot>>> {
         flow: day.bought - day.received,
         growth: growth[index],
         cdi: cdi[index],
+        cdi_published: published.is_some_and(|last| dates[index] <= last),
         ibovespa: ibovespa[index],
         idiv: idiv[index],
         ifix: ifix[index],
@@ -258,13 +262,16 @@ impl Ledger {
             })
             .collect();
 
+        // coins trade every day, but the portfolio is told by business days, which are the ones
+        // with a cdi point: until it is out, any weekday with a close may be one
+        let published = indices.cdi.last().map(|point| point.on);
         let mut dates: Vec<_> = closes
             .values()
             .flatten()
-            .chain(&indices.cdi)
-            .map(|point| point.on)
-            // coins trade every day, but the portfolio is told by business days
+            .map(|close| close.on)
+            .filter(|&day| published.is_none_or(|last| day > last))
             .filter(|day| day.weekday().number_from_monday() <= 5)
+            .chain(indices.cdi.iter().map(|point| point.on))
             .chain(events.values().flatten().map(|event| event.on))
             .filter(|&date| date >= since)
             .collect();

@@ -10,7 +10,7 @@ import { sliceSpan, spanLabel, spans, type Span } from "./span";
 
 type Series = "growth" | Benchmark;
 
-type Point = { on: string } & Record<Series, number>;
+type Point = { on: string; cdiPublished: boolean } & Record<Series, number>;
 
 const lines: Record<Series, { label: string; stroke: string; fill: string; border: string }> = {
   growth: {
@@ -63,8 +63,13 @@ export function Performance({
   const ticks = ticksFor(Math.min(0, ...values), Math.max(0, ...values), 0.01);
   const x = (index: number) => (index / Math.max(points.length - 1, 1)) * 100;
   const y = depthOn(ticks);
+  const isKnown = (series: Series, point: Point) => series !== "cdi" || point.cdiPublished;
   const line = (series: Series) =>
-    points.map((point, index) => `${x(index)},${y(point[series])}`).join(" ");
+    points
+      .flatMap((point, index) =>
+        isKnown(series, point) ? `${x(index)},${y(point[series])}` : [],
+      )
+      .join(" ");
   const latest = points[points.length - 1];
   const pointed = hovered === null ? undefined : points[hovered];
 
@@ -143,14 +148,17 @@ export function Performance({
                 style={{ left: `${x(hovered)}%` }}
                 className="pointer-events-none absolute inset-y-0 border-l border-strong"
               />
-              {shown.toReversed().map((series) => (
-                <ChartDot
-                  key={series}
-                  left={x(hovered)}
-                  top={y(pointed[series])}
-                  colour={lines[series].fill}
-                />
-              ))}
+              {shown
+                .filter((series) => isKnown(series, pointed))
+                .toReversed()
+                .map((series) => (
+                  <ChartDot
+                    key={series}
+                    left={x(hovered)}
+                    top={y(pointed[series])}
+                    colour={lines[series].fill}
+                  />
+                ))}
               <ChartTooltip title={formatDate(pointed.on)} start={x(hovered)}>
                 {shown.map((series) => (
                   <TooltipRow
@@ -158,7 +166,7 @@ export function Performance({
                     colour={lines[series].fill}
                     label={lines[series].label}
                   >
-                    {formatExactChange(pointed[series])}
+                    {isKnown(series, pointed) ? formatExactChange(pointed[series]) : "–"}
                   </TooltipRow>
                 ))}
               </ChartTooltip>
@@ -195,6 +203,8 @@ function rebase(history: Snapshot[], span: Span): Point[] {
   const since = (day: Snapshot, series: Series) => changeOf(base[series] ?? 1, day[series] ?? 1);
   return (before ? [before, ...days] : days).map((day) => ({
     on: day.on,
+    // the day a span grows from is always drawn, so that a line has where to start
+    cdiPublished: day.cdi_published || day === before,
     growth: since(day, "growth"),
     cdi: since(day, "cdi"),
     ibovespa: since(day, "ibovespa"),
