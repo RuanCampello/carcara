@@ -10,6 +10,7 @@ use carcara_importers::{
 };
 use chrono::{Datelike, Months, NaiveDate};
 use reqwest::{Client, StatusCode};
+use serde::de::IgnoredAny;
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -174,10 +175,13 @@ async fn latest(pool: &PgPool, code: &str) -> sqlx::Result<Option<NaiveDate>> {
 }
 
 /// `None` when the window has no points
+/// an answer that is not JSON is an error, as Banco Central sends a page instead when it is down
 async fn fetch(client: &Client, url: &str) -> Result<Option<String>, DownloadError> {
     let response = client.get(url).send().await?;
     if response.status() != StatusCode::NOT_FOUND {
-        return Ok(Some(response.error_for_status()?.text().await?));
+        let answer = response.error_for_status()?.text().await?;
+        serde_json::from_str::<IgnoredAny>(&answer)?;
+        return Ok(Some(answer));
     }
 
     let not_found = response.error_for_status_ref().map(|_| ()).expect_err("a 404 is an error");
@@ -203,4 +207,33 @@ async fn insert(pool: &PgPool, code: &str, points: &[Point]) -> sqlx::Result<u64
     .await?;
 
     Ok(inserted.rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Router, routing::get};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn asks_again_when_the_answer_is_not_json() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counter = asked.clone();
+        let answer = get(async move || match counter.fetch_add(1, Ordering::Relaxed) {
+            0 => "<html>unavailable</html>",
+            _ => "[]",
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async { axum::serve(listener, Router::new().route("/", answer)).await });
+
+        let client = Client::new();
+        let answered = history::with_retries(|| fetch(&client, &url)).await.unwrap();
+        assert_eq!(answered.as_deref(), Some("[]"));
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
+    }
 }

@@ -32,6 +32,8 @@ pub enum DownloadError {
     Io(#[from] io::Error),
     #[error("the answer was empty, as B3's are when it fails or does not list what was asked")]
     Empty,
+    #[error("the answer was not json: {0}")]
+    NotJson(#[from] serde_json::Error),
 }
 
 #[derive(Debug, thiserror::Error)]
