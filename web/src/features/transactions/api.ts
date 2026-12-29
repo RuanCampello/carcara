@@ -42,6 +42,14 @@ export type NewTrade = {
   fees: string;
 };
 
+/** money taken out of an asset without units, along with what it earned */
+export type NewRedemption = {
+  asset_id: number;
+  redeemed_on: string;
+  /** null to take out everything */
+  amount: string | null;
+};
+
 export async function searchAssets(
   query: string,
   assetClass: SearchedClass | null,
@@ -184,6 +192,31 @@ export function updateTrade(id: number, trade: NewTrade) {
   return send("PUT", `/api/trades/${id}`, trade);
 }
 
+/** what is held of an asset without units on a day, before taxes and as if `replaced` did not exist */
+export async function fetchRedeemable(
+  assetId: number,
+  date: string,
+  replaced: number | undefined,
+  signal: AbortSignal,
+): Promise<number> {
+  const search = new URLSearchParams({
+    asset_id: String(assetId),
+    redeemed_on: date,
+    ...(replaced !== undefined && { replaced: String(replaced) }),
+  });
+  const response = await fetch(`/api/redemptions?${search}`, { signal });
+  if (!response.ok) throw new Error(`GET /api/redemptions answered ${response.status}`);
+  return Number(await response.json());
+}
+
+export function createRedemption(redemption: NewRedemption) {
+  return send("POST", "/api/redemptions", redemption);
+}
+
+export function updateRedemption(id: number, redemption: NewRedemption) {
+  return send("PUT", `/api/redemptions/${id}`, redemption);
+}
+
 export function deleteTrade(id: number) {
   return send("DELETE", `/api/trades/${id}`);
 }
@@ -192,7 +225,7 @@ export function deleteTrade(id: number) {
 async function send(
   method: string,
   path: string,
-  body?: NewTrade | NewTrade[] | NewFixedIncome | CorporateEventDetails,
+  body?: NewTrade | NewTrade[] | NewRedemption | NewFixedIncome | CorporateEventDetails,
 ) {
   const response = await fetch(path, {
     method,

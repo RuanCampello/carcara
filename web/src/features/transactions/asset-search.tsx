@@ -1,15 +1,16 @@
 import { MagnifyingGlassIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Skeleton } from "@/components/skeleton";
-import type { AssetClass, Product } from "@/features/positions/api";
+import { hasUnits, type AssetClass, type Holding, type Product } from "@/features/positions/api";
 import { classLabels } from "@/features/positions/portfolio";
-import { formatDate, formatReais } from "@/lib/format";
+import { formatDate, formatQuantity, formatReais } from "@/lib/format";
 import { searchAssets, type FixedIncome, type FoundAsset, type NewTrade } from "./api";
 import {
   isProduct,
   products,
   typeLabel,
   typeMenu,
+  typeOf,
   type AssetType,
   type SearchedClass,
 } from "./types";
@@ -19,7 +20,13 @@ export type Choice = { asset: Omit<FoundAsset, "matches" | "former"> } | { produ
 
 type Results = { query: string; type: SearchedClass | null; found: FoundAsset[] | null };
 
-type Option = { id: string; content: ReactNode; choose: () => void };
+type Option = {
+  id: string;
+  content: ReactNode;
+  /** why it is in sight but cannot be chosen */
+  unavailable?: string;
+  choose: () => void;
+};
 
 type Group = {
   label?: string;
@@ -50,6 +57,7 @@ export function AssetSearch({
   onTypeChange,
   side,
   registered,
+  holdings,
   onChoose,
 }: {
   type: AssetType | null;
@@ -57,6 +65,8 @@ export function AssetSearch({
   side: NewTrade["side"];
   /** undefined while it loads, null when it could not be loaded */
   registered?: FixedIncome[] | null;
+  /** the only ones that can be sold, told like `registered` */
+  holdings?: Holding[] | null;
   onChoose: (choice: Choice) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -69,7 +79,8 @@ export function AssetSearch({
   const assetClass = isProduct(type) ? null : type;
   // there are few enough of these to show them all
   const listed = assetClass === "treasury" || assetClass === "crypto";
-  const searches = listed || (query !== "" && !product);
+  const selling = side === "sell";
+  const searches = !selling && (listed || (query !== "" && !product));
   const upToDate = results?.query === query && results.type === assetClass;
 
   useEffect(() => input.current?.focus(), []);
@@ -108,19 +119,30 @@ export function AssetSearch({
   const typeOption = (type: AssetType): Option => ({
     id: type,
     content: typeLabel(type),
+    unavailable:
+      selling && !holdings?.some(({ asset }) => typeOf(asset) === type) ? "Você não tem" : undefined,
     choose: () => narrow(type, ""),
   });
 
   const menu = query === "" && !type;
-  const groups: Group[] = menu
+  const groups: Group[] = selling && !holdings?.length
+    ? []
+    : menu
     ? typeMenu.map(({ label, types }) => ({ label, options: types.map(typeOption) }))
+    : selling
+      ? [
+          ...(type ? [] : typeGroups(query, typeOption)),
+          ...heldGroups(holdings ?? [], registered ?? [], type, query, onChoose),
+        ]
     : product
-      ? productGroups(product, side, registered ?? [], query, onChoose)
+      ? productGroups(product, registered ?? [], query, onChoose)
       : [
           ...(type ? [] : typeGroups(query, typeOption)),
           ...foundGroups(results, narrow, onChoose),
         ];
-  const options = groups.flatMap(({ options }) => options);
+  const options = groups
+    .flatMap(({ options }) => options)
+    .filter(({ unavailable }) => !unavailable);
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Backspace" && typed === "") narrow(null);
@@ -130,8 +152,13 @@ export function AssetSearch({
     if (["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) event.preventDefault();
   };
 
-  const waits = (searches && !results) || (product !== null && registered === undefined);
-  const notice = searchNotice({ product, side, registered, query, results, empty: !options.length });
+  const waits = selling
+    ? holdings === undefined
+    : (searches && !results) || (product !== null && registered === undefined);
+  const empty = groups.every(({ options }) => options.length === 0);
+  const notice = selling
+    ? sellingNotice(holdings, type, query, empty)
+    : searchNotice({ product, registered, results, empty });
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -151,7 +178,7 @@ export function AssetSearch({
           ref={input}
           id="asset"
           role="combobox"
-          aria-expanded={options.length > 0}
+          aria-expanded={!empty}
           aria-controls="asset-results"
           aria-autocomplete="list"
           aria-activedescendant={options[active] && `asset-${options[active].id}`}
@@ -176,7 +203,7 @@ export function AssetSearch({
           />
         )}
       </Box>
-      {(options.length > 0 || notice || waits) && (
+      {(!empty || notice || waits) && (
         <div
           id="asset-results"
           role="listbox"
@@ -229,7 +256,6 @@ export function AssetSearch({
 
 function productGroups(
   product: Product,
-  side: NewTrade["side"],
   registered: FixedIncome[],
   query: string,
   onChoose: (choice: Choice) => void,
@@ -274,7 +300,53 @@ function productGroups(
     })),
   };
 
-  return [...(side === "buy" ? [register] : []), ...(held.length > 0 ? [existing] : [])];
+  return [register, ...(held.length > 0 ? [existing] : [])];
+}
+
+/** what can be sold, by type and in the order of the menu */
+function heldGroups(
+  holdings: Holding[],
+  registered: FixedIncome[],
+  type: AssetType | null,
+  query: string,
+  onChoose: (choice: Choice) => void,
+): Group[] {
+  const matching = holdings.filter(({ asset }) =>
+    simplify(`${asset.ticker ?? ""} ${asset.name}`).includes(simplify(query)),
+  );
+
+  return typeMenu
+    .flatMap(({ types }) => types)
+    .filter((other) => !type || other === type)
+    .map((type) => ({
+      label: typeLabel(type),
+      options: matching
+        .filter(({ asset }) => typeOf(asset) === type)
+        .map(({ asset, quantity, value, last_close }) => {
+          const maturity = registered.find((other) => other.asset.id === asset.id)?.matures_on;
+          return {
+            id: String(asset.id),
+            content: (
+              <>
+                {asset.ticker && (
+                  <strong className="w-20 shrink-0 font-semibold">{asset.ticker}</strong>
+                )}
+                <span className="min-w-0 flex-1 truncate text-secondary">
+                  {asset.name}
+                  {maturity && `, vence em ${formatDate(maturity)}`}
+                </span>
+                <span className="text-caption text-secondary tabular-nums">
+                  {hasUnits(asset)
+                    ? `Você tem ${formatQuantity(Number(quantity))}`
+                    : value && formatReais(Number(value))}
+                </span>
+              </>
+            ),
+            choose: () => onChoose({ asset: { ...asset, last_close } }),
+          };
+        }),
+    }))
+    .filter(({ options }) => options.length > 0);
 }
 
 function typeGroups(query: string, typeOption: (type: AssetType) => Option): Group[] {
@@ -331,28 +403,33 @@ function foundGroups(
 
 function searchNotice({
   product,
-  side,
   registered,
-  query,
   results,
   empty,
 }: {
   product: Product | null;
-  side: NewTrade["side"];
   registered?: FixedIncome[] | null;
-  query: string;
   results: Results | null;
   empty: boolean;
 }) {
   if (product && registered === null) return "Não foi possível carregar o que você já tem.";
-  if (product && registered && side === "sell" && empty) {
-    const { label, feminine } = products[product];
-    return query === ""
-      ? `Você não tem ${label} para resgatar.`
-      : `${feminine ? "Nenhuma" : "Nenhum"} ${label} com esse nome.`;
-  }
   if (results?.found === null) return "Não foi possível buscar os ativos.";
   return results && empty ? "Nenhum ativo encontrado." : null;
+}
+
+function sellingNotice(
+  holdings: Holding[] | null | undefined,
+  type: AssetType | null,
+  query: string,
+  empty: boolean,
+) {
+  if (holdings === undefined || !empty) return null;
+  if (holdings === null) return "Não foi possível carregar o que você tem.";
+  if (holdings.length === 0) return "Você ainda não tem nada para vender.";
+  if (type && !holdings.some(({ asset }) => typeOf(asset) === type)) {
+    return `Você não tem ${typeLabel(type)} para ${isProduct(type) ? "resgatar" : "vender"}.`;
+  }
+  return `Você não tem nada com “${query}”.`;
 }
 
 function OptionRow({
@@ -375,11 +452,19 @@ function OptionRow({
       id={`asset-${option.id}`}
       role="option"
       aria-selected={active}
-      onPointerMove={onPointerMove}
-      onClick={option.choose}
-      className="flex min-h-9 cursor-pointer items-center gap-3 rounded-6 px-3 aria-selected:bg-raised"
+      aria-disabled={option.unavailable !== undefined || undefined}
+      onPointerMove={option.unavailable ? undefined : onPointerMove}
+      onClick={option.unavailable ? undefined : option.choose}
+      className="flex min-h-9 cursor-pointer items-center gap-3 rounded-6 px-3 aria-disabled:cursor-not-allowed aria-disabled:text-secondary aria-selected:bg-raised"
     >
-      {option.content}
+      {option.unavailable ? (
+        <>
+          <span className="flex-1 opacity-50">{option.content}</span>
+          <span className="text-micro opacity-70">{option.unavailable}</span>
+        </>
+      ) : (
+        option.content
+      )}
     </div>
   );
 }

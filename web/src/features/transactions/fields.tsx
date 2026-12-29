@@ -49,6 +49,7 @@ export function DecimalField({
   text: string;
   onChange: (text: string) => void;
   invalid: boolean;
+  disabled?: boolean;
   help?: ReactNode;
 }) {
   return (

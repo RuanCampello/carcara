@@ -11,7 +11,7 @@ import { DeleteTransaction } from "./delete-transaction";
 import { HistoryFilters, dateOf, matches, noFilters, type Entry } from "./history-filters";
 import { KindIcon, type Kind } from "./kind-icon";
 import { TransactionDialog } from "./new-transaction";
-import { sideLabels, tradeTotal } from "./trade";
+import { heldAfter, sideLabels, tradeTotal } from "./trade";
 
 export function HistoryTable({
   trades,
@@ -103,7 +103,13 @@ export function HistoryTable({
           </button>
         </p>
       )}
-      {editing && <TransactionDialog editing={editing} onClose={() => setEditing(null)} />}
+      {editing && (
+        <TransactionDialog
+          editing={editing}
+          emptied={heldAfter(editing, trades) === 0}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {completing && (
         <CorporateEventDialog event={completing} onClose={() => setCompleting(null)} />
       )}

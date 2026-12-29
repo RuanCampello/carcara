@@ -1,7 +1,7 @@
 import type { InputHTMLAttributes, ReactNode } from "react";
 
 export const fieldBox =
-  "flex h-9 items-center gap-1 rounded-6 border border-strong bg-app px-3 text-body text-primary focus-within:border-accent";
+  "flex h-9 items-center gap-1 rounded-6 border border-strong bg-app px-3 text-body text-primary focus-within:border-accent has-disabled:border-default has-disabled:text-secondary";
 
 /** one choice out of a few, all in sight */
 export function Choices<Value extends string>({

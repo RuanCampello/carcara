@@ -16,6 +16,7 @@ mod maturities;
 mod movements;
 mod oauth;
 mod positions;
+mod redemptions;
 mod restore;
 mod revenues;
 mod scores;
@@ -33,6 +34,7 @@ use axum::{
 };
 use carcara_core::position::Oversold;
 use carcara_importers::spreadsheet;
+use chrono::NaiveDate;
 pub use mail::Mailer;
 pub use oauth::{Oauth, Provider, Registration};
 use serde_json::json;
@@ -108,6 +110,8 @@ enum Error {
     UnknownStock(String),
     #[error("trade {0} does not exist")]
     UnknownTrade(i64),
+    #[error("there was not as much to redeem on {0}")]
+    Uncovered(NaiveDate),
     #[error(transparent)]
     Oversold(#[from] Oversold),
     /// trades are checked before they are stored, so this is a bug or a later correction
@@ -146,6 +150,8 @@ pub async fn router(
         .route("/api/oauth/{provider}/callback", get(oauth::finish))
         .route("/api/assets", get(assets::search))
         .route("/api/fixed-income", get(fixed_income::list).post(fixed_income::create))
+        .route("/api/redemptions", get(redemptions::worth).post(redemptions::create))
+        .route("/api/redemptions/{id}", put(redemptions::update))
         .route("/api/trades", get(trades::list).post(trades::create))
         .route("/api/trades/{id}", put(trades::update).delete(trades::delete))
         .route("/api/trades/batch", post(trades::create_all))
@@ -247,6 +253,7 @@ impl IntoResponse for Error {
             | Self::UnreadableAnswers(_)
             | Self::UnreadableBackup(_)
             | Self::UnknownAsset(_)
+            | Self::Uncovered(_)
             | Self::Oversold(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
             Self::Inconsistent { .. } | Self::Database(_) => {
                 eprintln!("{self}");
@@ -937,6 +944,76 @@ mod tests {
         remove(&router, &body["id"]).await;
         remove(&router, &application).await;
         assert_eq!(fetch(&router, "/api/assets?query=itau").await, json!([]));
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn redeems_by_the_amount_that_came_out(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        sqlx::query(
+            "insert into index_point values
+                ('cdi', '2026-01-05', 5), ('cdi', '2026-01-06', 5), ('cdi', '2026-01-07', 5)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut new = new_cdb();
+        new["rate"] = json!("100");
+        let (status, body) = send_json(&router, Method::POST, "/api/fixed-income", new).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let registered = async || fetch(&router, "/api/fixed-income").await[0].clone();
+        let id = registered().await["asset"]["id"].clone();
+        let worth = async |rest: &str| {
+            fetch(&router, &format!("/api/redemptions?asset_id={id}&redeemed_on={rest}")).await
+        };
+        assert_eq!(worth("2026-01-04").await, "0");
+        assert_eq!(worth("2026-01-06").await, "1050");
+        // two days of 5%, as the third is not over
+        assert_eq!(worth("2026-01-07").await, "1102.5");
+
+        let redemption = |amount: Option<&str>| json!({ "asset_id": id, "redeemed_on": "2026-01-07", "amount": amount });
+        let redeem = async |redemption| {
+            send_json(&router, Method::POST, "/api/redemptions", redemption).await
+        };
+        for refused in ["1102.52", "0"] {
+            let (status, _) = redeem(redemption(Some(refused))).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        }
+
+        let (status, body) = redeem(redemption(Some("110.25"))).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(registered().await["invested"], "900");
+        assert_eq!(worth("2026-01-07").await, "992.25");
+        let replaced = format!("2026-01-07&replaced={}", body["id"]);
+        assert_eq!(worth(&replaced).await, "1102.5");
+
+        // the one being changed does not count as redeemed
+        let path = format!("/api/redemptions/{}", body["id"]);
+        let (status, body) = send_json(&router, Method::PUT, &path, redemption(None)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert_eq!(fetch(&router, "/api/fixed-income").await, json!([]));
+        let changed = redemption(Some("220.5"));
+        let (status, body) = send_json(&router, Method::PUT, &path, changed).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert_eq!(registered().await["invested"], "800");
+        let days = fetch(&router, "/api/history").await;
+        let growth = days.as_array().unwrap().last().unwrap()["growth"].as_f64().unwrap();
+        // what left earned nothing on the day it left
+        assert!((growth - 1.1466).abs() < 1e-6, "{growth}");
+
+        let (status, body) = redeem(redemption(None)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(fetch(&router, "/api/fixed-income").await, json!([]));
+        let trades = fetch(&router, "/api/trades").await;
+        assert_eq!(
+            (&trades[0]["quantity"], &trades[0]["price"]),
+            (&json!("800"), &json!("1.1025"))
+        );
+        assert_eq!(redeem(redemption(None)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let stock = asset(&pool, "ITSA4", "ITAUSA").await;
+        let mut of_stock = redemption(Some("10"));
+        of_stock["asset_id"] = json!(stock);
+        assert_eq!(redeem(of_stock).await.0, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[sqlx::test(migrations = "../../migrations")]

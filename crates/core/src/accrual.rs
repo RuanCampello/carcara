@@ -41,6 +41,7 @@ pub enum Yield {
     Fixed { rate: Decimal },
 }
 
+const CENT: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
 const BUSINESS_DAYS_IN_A_YEAR: Decimal = Decimal::from_parts(252, 0, 0, false, 0);
 
 /// the applications left by the events of a single fixed income asset, oldest first, as
@@ -107,6 +108,39 @@ impl Terms {
 
             total.checked_add(lot.principal.checked_mul(factor)?)
         })
+    }
+
+    /// what the lots are worth to whoever redeems all of them, one without the indices to tell
+    /// being worth what was put into it
+    pub fn redeemable(&self, lots: &VecDeque<Lot>, indices: &Indices) -> Decimal {
+        lots.iter().map(|&lot| self.worth(lot, indices)).sum()
+    }
+
+    /// how much had been put into an amount that leaves the lots, given and taken oldest first
+    /// `None` when it is more than is redeemable
+    pub fn principal(
+        &self,
+        lots: &VecDeque<Lot>,
+        indices: &Indices,
+        mut amount: Decimal,
+    ) -> Option<Decimal> {
+        let mut principal = Decimal::ZERO;
+        for &lot in lots {
+            let worth = self.worth(lot, indices);
+            if amount < worth {
+                let part = (lot.principal * amount / worth).round_dp(2).max(CENT);
+                return Some(principal + part.min(lot.principal));
+            }
+            principal += lot.principal;
+            amount -= worth;
+        }
+
+        // the worth is shown rounded to cents
+        (amount < CENT).then_some(principal)
+    }
+
+    fn worth(&self, lot: Lot, indices: &Indices) -> Decimal {
+        self.value(&VecDeque::from([lot]), indices).unwrap_or(lot.principal)
     }
 }
 
@@ -260,6 +294,28 @@ mod tests {
         assert_eq!(
             worth(fixed, "2030-01-01", &[lot("2000-01-03", "1000")], &indices),
             Some(decimal("3218.57113673"))
+        );
+    }
+
+    #[test]
+    fn an_amount_that_leaves_takes_its_part_of_the_earnings_along() {
+        let terms = Terms { yields: cdi("104", "0"), matures_on: date("2030-01-01") };
+        let lots = VecDeque::from([lot("2026-12-12", "1000"), lot("2026-12-16", "2000")]);
+        let principal = |amount| terms.principal(&lots, &december(), decimal(amount));
+
+        assert_eq!(terms.redeemable(&lots, &december()).round_dp(2), decimal("3001.87"));
+        assert_eq!(terms.redeemable(&lots, &Indices::default()), decimal("3000"));
+
+        // the oldest lot is worth 1001.25 and the whole 3001.87
+        assert_eq!(principal("100"), Some(decimal("99.88")));
+        assert_eq!(principal("0.01"), Some(decimal("0.01")));
+        assert_eq!(principal("2001.25"), Some(decimal("1999.69")));
+        assert_eq!(principal("3001.87"), Some(decimal("3000")));
+        assert_eq!(principal("3001.88"), Some(decimal("3000")));
+        assert_eq!(principal("3001.90"), None);
+        assert_eq!(
+            terms.principal(&lots, &Indices::default(), decimal("1500")),
+            Some(decimal("1500"))
         );
     }
 

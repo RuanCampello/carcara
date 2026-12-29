@@ -142,40 +142,7 @@ pub async fn create_all(api: Api, Json(trades): Json<Vec<Trade>>) -> Result<Stat
 }
 
 pub async fn update(api: Api, Path(id): Path<i64>, Json(trade): Json<Trade>) -> Result<StatusCode> {
-    trade.validate()?;
-
-    let mut transaction = api.lock().await?;
-    let old_asset_id =
-        sqlx::query_scalar("select asset_id from trade where id = $1 and user_id = $2")
-            .bind(id)
-            .bind(api.user_id)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .ok_or(Error::UnknownTrade(id))?;
-    trade.ensure_whole(&mut transaction).await?;
-    trade.ensure_alive(&mut transaction).await?;
-
-    let updated = sqlx::query(
-        "update trade
-        set asset_id = asset.id, side = $3, traded_on = $4, quantity = $5, price = $6, fees = $7
-        from asset
-        where trade.id = $8 and asset.id = $2 and (asset.user_id is null or asset.user_id = $1)",
-    )
-    .bind(api.user_id)
-    .bind(trade.asset_id)
-    .bind(trade.side)
-    .bind(trade.traded_on)
-    .bind(trade.quantity)
-    .bind(trade.price)
-    .bind(trade.fees)
-    .bind(id)
-    .execute(&mut *transaction)
-    .await?;
-    if updated.rows_affected() == 0 {
-        return Err(Error::UnknownAsset(trade.asset_id));
-    }
-
-    commit_covered(transaction, api.user_id, &[old_asset_id, trade.asset_id]).await?;
+    trade.replace(api.lock().await?, api.user_id, id).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -263,7 +230,7 @@ pub async fn events(
 }
 
 /// commits only if none of these assets is left sold below zero on any date
-async fn commit_covered(
+pub(super) async fn commit_covered(
     mut transaction: Transaction<'static, Postgres>,
     user_id: i64,
     asset_ids: &[i64],
@@ -276,6 +243,13 @@ async fn commit_covered(
     transaction.commit().await?;
 
     Ok(())
+}
+
+/// of money, and above zero
+pub fn ensure_amount(amount: Decimal) -> std::result::Result<(), InvalidTrade> {
+    (!amount.is_zero() && fits(amount, PRICE_LIMIT, 2))
+        .then_some(())
+        .ok_or(InvalidTrade::Price)
 }
 
 #[inline]
@@ -367,6 +341,48 @@ impl Trade {
         .fetch_optional(connection)
         .await?
         .ok_or(Error::UnknownAsset(self.asset_id))
+    }
+
+    /// takes the place of a stored trade of the user, and commits
+    pub(super) async fn replace(
+        &self,
+        mut transaction: Transaction<'static, Postgres>,
+        user_id: i64,
+        id: i64,
+    ) -> Result<()> {
+        self.validate()?;
+
+        let old_asset_id =
+            sqlx::query_scalar("select asset_id from trade where id = $1 and user_id = $2")
+                .bind(id)
+                .bind(user_id)
+                .fetch_optional(&mut *transaction)
+                .await?
+                .ok_or(Error::UnknownTrade(id))?;
+        self.ensure_whole(&mut transaction).await?;
+        self.ensure_alive(&mut transaction).await?;
+
+        let updated = sqlx::query(
+            "update trade
+            set asset_id = asset.id, side = $3, traded_on = $4, quantity = $5, price = $6, fees = $7
+            from asset
+            where trade.id = $8 and asset.id = $2 and (asset.user_id is null or asset.user_id = $1)",
+        )
+        .bind(user_id)
+        .bind(self.asset_id)
+        .bind(self.side)
+        .bind(self.traded_on)
+        .bind(self.quantity)
+        .bind(self.price)
+        .bind(self.fees)
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(Error::UnknownAsset(self.asset_id));
+        }
+
+        commit_covered(transaction, user_id, &[old_asset_id, self.asset_id]).await
     }
 
     /// what is listed at B3 cannot be bought or sold by the fraction

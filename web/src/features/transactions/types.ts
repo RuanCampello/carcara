@@ -1,4 +1,4 @@
-import type { AssetClass, Product } from "@/features/positions/api";
+import type { Asset, AssetClass, Product } from "@/features/positions/api";
 import { classLabels } from "@/features/positions/portfolio";
 
 /** what the search can be narrowed down to */
@@ -24,6 +24,11 @@ export const typeMenu: { label: string; types: AssetType[] }[] = [
 
 export function isProduct(type: AssetType | null): type is Product {
   return type !== null && type in products;
+}
+
+export function typeOf(asset: Asset): AssetType {
+  if (asset.product) return asset.product;
+  return asset.class.startsWith("fixed_") ? "treasury" : asset.class;
 }
 
 export function typeLabel(type: AssetType) {

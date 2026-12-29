@@ -2,7 +2,7 @@ import { PlusIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Dialog } from "@/components/dialog";
 import { Choices } from "@/components/fields";
-import { hasUnits } from "@/features/positions/api";
+import { fetchHoldings, hasUnits, type Holding } from "@/features/positions/api";
 import { AmountForm } from "./amount-form";
 import { fetchFixedIncome, type FixedIncome, type FoundAsset, type NewTrade, type Trade } from "./api";
 import { AssetSearch, ChosenAsset, type Choice } from "./asset-search";
@@ -35,15 +35,18 @@ export function NewTransaction() {
 export function TransactionDialog({
   asset: chosen,
   editing,
+  emptied = false,
   onClose,
 }: {
   asset?: Omit<FoundAsset, "matches" | "former">;
   editing?: Trade;
+  /** nothing was left after `editing` */
+  emptied?: boolean;
   onClose: () => void;
 }) {
   const [side, setSide] = useState<NewTrade["side"]>(editing?.side ?? "buy");
   const [type, setType] = useState<AssetType | null>(null);
-  const [choice, setChoice] = useState<Choice | null>(
+  const [chosenAsset, setChoice] = useState<Choice | null>(
     editing
       ? { asset: { ...editing.asset, last_close: null } }
       : chosen
@@ -61,6 +64,26 @@ export function TransactionDialog({
     return () => controller.abort();
   }, []);
 
+  const [holdings, setHoldings] = useState<Holding[] | null>();
+  const picksSale = side === "sell" && !editing;
+
+  useEffect(() => {
+    if (!picksSale) return;
+    const controller = new AbortController();
+    fetchHoldings(controller.signal).then(setHoldings, () => {
+      if (!controller.signal.aborted) setHoldings(null);
+    });
+    return () => controller.abort();
+  }, [picksSale]);
+
+  // comes back with "Compra", which does not need it to be held
+  const unsellable =
+    picksSale &&
+    holdings &&
+    chosenAsset &&
+    "asset" in chosenAsset &&
+    !holdings.some(({ asset }) => asset.id === chosenAsset.asset.id);
+  const choice = unsellable ? null : chosenAsset;
   const asset = choice && "asset" in choice ? choice.asset : null;
   const inUnits = asset ? hasUnits(asset) : !isProduct(type);
 
@@ -96,6 +119,7 @@ export function TransactionDialog({
             onTypeChange={setType}
             side={side}
             registered={registered}
+            holdings={holdings}
             onChoose={setChoice}
           />
         )}
@@ -116,10 +140,10 @@ export function TransactionDialog({
       )}
       {asset && !inUnits && (
         <AmountForm
-          assetId={asset.id}
-          invested={registered?.find((held) => held.asset.id === asset.id)?.invested}
+          asset={asset}
           side={side}
           editing={editing}
+          emptied={emptied}
           onClose={onClose}
         />
       )}
