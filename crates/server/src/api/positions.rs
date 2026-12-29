@@ -4,7 +4,7 @@ use super::{
     fixed_income, trades,
 };
 use axum::{Json, extract::State};
-use carcara_core::position::Position;
+use carcara_core::position::{Event, Position, restated};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -36,10 +36,10 @@ pub async fn list(State(app): State<App>, api: Api) -> Result<Json<Vec<Holding>>
 
     let mut held = BTreeMap::new();
     for (asset_id, events) in events {
-        let position = Position::from_events(events)
+        let position = Position::from_events(events.clone())
             .map_err(|source| Error::Inconsistent { asset_id, source })?;
         if !position.quantity().is_zero() {
-            held.insert(asset_id, position);
+            held.insert(asset_id, (position, events));
         }
     }
 
@@ -73,10 +73,10 @@ pub async fn list(State(app): State<App>, api: Api) -> Result<Json<Vec<Holding>>
     };
 
     let holdings = assets.into_iter().map(|quoted| {
-        let position = held[&quoted.asset.id];
+        let (position, events) = &held[&quoted.asset.id];
         let accrued = accrued.get(&quoted.asset.id).copied().zip(accrued_on);
         let live = quoted.asset.coin().and_then(|coin| prices.get(coin)).copied();
-        Holding::new(position, quoted, live, accrued)
+        Holding::new(*position, events, quoted, live, accrued)
     });
 
     Ok(Json(holdings.collect()))
@@ -85,12 +85,16 @@ pub async fn list(State(app): State<App>, api: Api) -> Result<Json<Vec<Holding>>
 impl Holding {
     fn new(
         position: Position,
+        events: &[Event],
         quoted: QuotedAsset,
         live: Option<Decimal>,
         accrued: Option<(Decimal, NaiveDate)>,
     ) -> Self {
         let tidy = |value: Decimal| value.round_dp(DECIMALS).normalize();
-        let last_close = live.map(Close::live).or_else(|| quoted.last_close());
+        let last_close = live.map(Close::live).or_else(|| {
+            let Close { price, on } = quoted.last_close()?;
+            Some(Close { price: tidy(restated(price, on, events)), on })
+        });
         let (value, valued_on) = accrued
             .or_else(|| last_close.map(|close| (close.price * position.quantity(), close.on)))
             .unzip();

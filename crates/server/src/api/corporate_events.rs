@@ -118,7 +118,7 @@ pub async fn applied(
         left join corporate_event_detail as detail
             on event_id = corporate_event.id and detail.user_id = $1
         where asset.id = any($2)
-        order by ex_date desc, ticker",
+        order by ex_date desc, ticker, numerator < denominator, kind desc",
     )
     .bind(user_id)
     .bind(events.keys().copied().collect::<Vec<_>>())
@@ -128,7 +128,11 @@ pub async fn applied(
     let mut applied = Vec::new();
     for stored in stored {
         let asset_id = stored.asset.id;
-        let before = events[&asset_id].iter().filter(|event| event.on < stored.ex_date);
+        let before = events[&asset_id].iter().filter(|event| {
+            let comes_first =
+                stored.numerator >= stored.denominator && event.change.is_reverse_split();
+            event.on < stored.ex_date || event.on == stored.ex_date && comes_first
+        });
         let position = Position::from_events(before.copied().collect())
             .map_err(|source| Error::Inconsistent { asset_id, source })?;
         if !position.quantity().is_zero() {

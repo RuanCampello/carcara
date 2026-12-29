@@ -720,6 +720,15 @@ mod tests {
             assert_eq!(tickers, expected, "{query}");
         }
         fetch(&router, &format!("/api/assets?query={}", "a".repeat(300))).await;
+
+        // the exact ticker comes before the classes with others that only start with it
+        asset(&pool, "BTCI11", "FII BTG CRI").await;
+        sqlx::query("update asset set class = 'crypto' where ticker = 'BTC'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let found = fetch(&router, "/api/assets?query=btc").await;
+        assert_eq!((&found[0]["ticker"], &found[1]["ticker"]), (&json!("BTC"), &json!("BTCI11")));
     }
 
     #[sqlx::test(migrations = "../../migrations")]
@@ -1383,6 +1392,20 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(fetch(&router, "/api/positions").await[0]["cost"], "124.8");
+
+        // the same day groups 12 into 2 and then splits them, whatever the order they were stored in
+        sqlx::query(
+            "insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
+            values ($1, 'split', '2026-03-03', 5, 1), ($1, 'reverse_split', '2026-03-03', 1, 5)",
+        )
+        .bind(itsa4)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let events = fetch(&router, "/api/corporate-events").await;
+        assert_eq!((&events[0]["held"], &events[0]["left"]), (&json!("2"), &json!("10")));
+        assert_eq!((&events[1]["held"], &events[1]["leftover"]), (&json!("12"), &json!("0.4")));
+        assert_eq!(fetch(&router, "/api/positions").await[0]["quantity"], "10");
 
         let invalid = json!({ "unit_cost": null, "auctioned": "-1" });
         assert_eq!(complete(id, invalid).await, StatusCode::UNPROCESSABLE_ENTITY);
@@ -2122,6 +2145,88 @@ mod tests {
 
         let unknown = Request::get("/api/companies/XXXX3").body(Body::empty()).unwrap();
         assert_eq!(send(&router, unknown).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn values_each_class_of_a_company_by_what_it_earns(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        for (ticker, close) in [("IGTI3", 3), ("IGTI4", 9), ("IGTI11", 21)] {
+            let id = asset(&pool, ticker, "IGUATEMI").await;
+            sqlx::query(
+                "insert into quote (asset_id, quoted_on, close) values ($1, current_date, $2)",
+            )
+            .bind(id)
+            .bind(close)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::raw_sql(
+            "insert into company (code, cnpj, cvm_code, name) values ('IGTI', '1', 1, 'IGUATEMI');
+            insert into statement values
+                ('IGTI', '2025-12-31', '2025-01-01', false, 900, 400, 200, 90,
+                    0, 0, 0, 2000, 900, 600, 100, 300, 900, 300, 200)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 300 common shares earn as much as 100 preferred ones
+        for (ticker, book) in [("IGTI3", 1.0), ("IGTI4", 3.0), ("IGTI11", 7.0)] {
+            let page = fetch(&router, &format!("/api/companies/{ticker}")).await;
+            let indicators = &page["periods"][0]["indicators"];
+            let told = indicators["book_per_unit"].as_f64().unwrap();
+            assert!((told - book).abs() < 1e-9, "{ticker} has {told}");
+            assert_eq!(indicators["price_to_book"], json!(3.0), "{ticker}");
+            assert_eq!(page["about"]["shares"], json!(500.0), "{ticker}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn counts_a_payout_when_the_price_drops_even_if_coins_trade_before(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let weg = asset(&pool, "WEGE3", "WEG").await;
+        let bitcoin = asset(&pool, "BTC", "Bitcoin").await;
+        // the 12th was a holiday, only of b3
+        sqlx::query(
+            "insert into quote (asset_id, quoted_on, close) values
+                ($1, '2026-10-09', 10), ($1, '2026-10-13', 8),
+                ($2, '2026-10-09', 100), ($2, '2026-10-12', 100), ($2, '2026-10-13', 100)",
+        )
+        .bind(weg)
+        .bind(bitcoin)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into payout (asset_id, kind, record_date, pay_date, per_unit)
+            values ($1, 'dividend', '2026-10-09', '2026-10-20', 2)",
+        )
+        .bind(weg)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (asset_id, price) in [(weg, "10"), (bitcoin, "100")] {
+            let buy = json!({ "asset_id": asset_id, "side": "buy", "traded_on": "2026-10-09",
+                "quantity": "10", "price": price });
+            assert_eq!(trade(&router, buy).await.0, StatusCode::CREATED);
+        }
+
+        let history = fetch(&router, "/api/history").await;
+        let days: Vec<_> = history
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|day| (&day["on"], &day["growth"]))
+            .collect();
+        assert_eq!(
+            days[..3],
+            [
+                (&json!("2026-10-09"), &json!(1.0)),
+                (&json!("2026-10-12"), &json!(1.0)),
+                (&json!("2026-10-13"), &json!(1.0)),
+            ]
+        );
     }
 
     /// a server that sends its e-mails to the returned channel, as `(to, page)`

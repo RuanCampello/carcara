@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Snapshot } from "@/features/dashboard/api";
-import { startOf } from "@/features/dashboard/returns";
+import { changeOf, startOf } from "@/features/dashboard/returns";
 import { formatExactChange, formatFactor, formatShare } from "@/lib/format";
 import { riskOf, type Curve } from "./risk";
 
@@ -20,7 +20,7 @@ export function Scoreboard({ history, curves }: { history: Snapshot[]; curves: C
           curve,
           cells: [
             ...starts.map((start) =>
-              start === -1 ? null : formatExactChange(latest / curve.growth[start] - 1),
+              start === -1 ? null : formatExactChange(changeOf(curve.growth[start], latest)),
             ),
             formatExactChange(latest - 1),
           ],

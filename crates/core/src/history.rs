@@ -162,23 +162,27 @@ fn quoted(events: &[Event], closes: &[Point], days: &[NaiveDate]) -> Result<Vec<
     let mut position = Position::default();
     let mut events = events.iter().peekable();
     let mut closes = closes.iter().peekable();
+    // both as of the last split, which may come on a day without a close
     let mut close = None;
-    let mut paid = Decimal::ZERO;
+    let mut paid = 0.0;
 
     days.iter()
         .map(|&day| {
             while let Some(&event) = events.next_if(|event| event.on <= day) {
+                let ratio = float(event.change.price_ratio());
+                paid *= ratio;
+                close = close.map(|close: f64| close * ratio);
                 if let Change::Buy { price, .. } = event.change {
-                    paid = price;
+                    paid = float(price);
                 }
                 position.apply(event)?;
             }
             while let Some(point) = closes.next_if(|point| point.on <= day) {
-                close = Some(point.value);
+                close = Some(float(point.value));
             }
 
             Ok(Worth {
-                value: float(position.quantity()) * float(close.unwrap_or(paid)),
+                value: float(position.quantity()) * close.unwrap_or(paid),
                 cost: float(position.cost()),
             })
         })
@@ -341,6 +345,26 @@ mod tests {
 
         let pairs: Vec<_> = worth.iter().map(|worth| (worth.value, worth.cost)).collect();
         assert_eq!(pairs, [(80.0, 80.0), (90.0, 80.0), (100.0, 80.0), (0.0, 0.0)]);
+    }
+
+    #[test]
+    fn a_split_on_a_day_without_a_close_leaves_the_value_alone() {
+        let days = ["2026-01-05", "2026-01-06", "2026-01-07"].map(date);
+        let split = Change::Split {
+            numerator: NonZeroU32::MIN,
+            denominator: NonZeroU32::new(10).unwrap(),
+            unit_cost: Decimal::ZERO,
+        };
+        let events =
+            vec![buy("2026-01-05", "100", "8"), Event { on: date("2026-01-06"), change: split }];
+        let values = |closes: &[(&str, &str)]| -> Vec<_> {
+            let closes = Pricing::Quoted(points(closes));
+            let worth = worth(events.clone(), &closes, &days, &Indices::default()).unwrap();
+            worth.iter().map(|worth| worth.value.round()).collect()
+        };
+
+        assert_eq!(values(&[("2026-01-05", "9"), ("2026-01-07", "95")]), [900.0, 900.0, 950.0]);
+        assert_eq!(values(&[]), [800.0, 800.0, 800.0]);
     }
 
     #[test]

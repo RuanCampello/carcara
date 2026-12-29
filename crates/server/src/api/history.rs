@@ -56,7 +56,7 @@ struct Moved {
 }
 
 /// each asset ever held, on each business day since the first trade
-/// payouts count from the day after the record date, when the price drops by as much
+/// payouts count from the first price after the record date, which is lower by as much
 struct Ledger {
     dates: Vec<NaiveDate>,
     assets: BTreeMap<i64, Vec<Day>>,
@@ -239,6 +239,25 @@ impl Ledger {
         let mut closes = closes(connection, &asset_ids, since).await?;
         let indices = fixed_income::indices(connection, since).await?;
 
+        let paid: Vec<_> = received
+            .iter()
+            .map(|income| {
+                let asset_id = income.asset_id();
+                let next = income.record_date().succ_opt().expect("a day after");
+                let closes = closes.get(&asset_id).map(Vec::as_slice).unwrap_or_default();
+                let close = closes.get(closes.partition_point(|close| close.on < next));
+                let trade = moved
+                    .iter()
+                    .find(|moved| moved.asset_id == asset_id && moved.traded_on >= next);
+                let priced_on = close
+                    .map(|close| close.on)
+                    .into_iter()
+                    .chain(trade.map(|trade| trade.traded_on))
+                    .min();
+                (asset_id, priced_on.unwrap_or(next), reais(income.net()))
+            })
+            .collect();
+
         let mut dates: Vec<_> = closes
             .values()
             .flatten()
@@ -286,11 +305,10 @@ impl Ledger {
                 day.received += reais(matured.amount());
             }
         }
-        for income in received {
+        for (asset_id, on, net) in paid {
             // the ones whose price has not dropped yet are left out
-            let next = income.record_date().succ_opt().expect("a day after");
-            if let Some(day) = ledger.day(income.asset_id(), next) {
-                day.received += reais(income.net());
+            if let Some(day) = ledger.day(asset_id, on) {
+                day.received += net;
             }
         }
 

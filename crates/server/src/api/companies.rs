@@ -291,7 +291,7 @@ const ALIKE: Range<f64> = 1.0 / 1.15..1.15;
 /// below this part of the shares of now, those of a report may be in thousands
 const FEW: f64 = 0.03;
 /// what a common share is worth of a preferred one, for the companies where it earns less
-const COMMON_WORTH: [(&str, f64); 1] = [("TFCO", 0.1)];
+const COMMON_WORTH: [(&str, f64); 2] = [("IGTI", 1.0 / 3.0), ("TFCO", 0.1)];
 
 pub async fn show(api: Api, Path(ticker): Path<String>) -> Result<Json<Page>> {
     let mut connection = api.db.acquire().await?;
@@ -503,11 +503,11 @@ async fn load(
     }
     let (wanted_ids, wanted_days): (Vec<_>, Vec<_>) = wanted.into_iter().unzip();
     let mut closes: BTreeMap<i64, BTreeMap<NaiveDate, f64>> = BTreeMap::new();
-    let rows: Vec<(i64, NaiveDate, f64)> = sqlx::query_as(
-        "select wanted.id, wanted.day, close::float8
+    let rows: Vec<(i64, NaiveDate, NaiveDate, f64)> = sqlx::query_as(
+        "select wanted.id, wanted.day, quoted_on, close::float8
         from unnest($1::bigint[], $2::date[]) wanted (id, day)
         cross join lateral (
-            select close from quote
+            select quoted_on, close from quote
             where asset_id = wanted.id and quoted_on <= wanted.day and quoted_on > wanted.day - $3
             order by quoted_on desc
             limit 1
@@ -518,8 +518,11 @@ async fn load(
     .bind(i32::try_from(STALE.num_days()).expect("a month is short"))
     .fetch_all(connection)
     .await?;
-    for (asset_id, on, close) in rows {
-        closes.entry(asset_id).or_default().insert(on, close);
+    for (asset_id, on, quoted_on, close) in rows {
+        // a split may come after the last close
+        let splits = splits.get(&asset_id).map(Vec::as_slice).unwrap_or_default();
+        let since = ratio_after(splits, quoted_on) / ratio_after(splits, on);
+        closes.entry(asset_id).or_default().insert(on, close / since);
     }
 
     for (asset_id, ticker, name, payouts_known) in assets {
@@ -721,13 +724,18 @@ impl Company {
         }
     }
 
-    /// what the company was worth on a day, and what each unit of `listing` was
-    fn market(&self, listing: &Listing, statement: &Statement, on: NaiveDate) -> Option<Market> {
-        let (mut shares, scales) = self.shares(on)?;
-        let common_worth = COMMON_WORTH
+    /// what a common share is worth of a preferred one
+    fn common_worth(&self) -> f64 {
+        COMMON_WORTH
             .iter()
-            .find(|(code, _)| listing.ticker.starts_with(code))
-            .map_or(1.0, |(_, worth)| *worth);
+            .find(|(code, _)| self.listings.iter().any(|listing| listing.ticker.starts_with(code)))
+            .map_or(1.0, |(_, worth)| *worth)
+    }
+
+    /// how many shares there were on a day and what all of them were worth
+    fn valued(&self, statement: &Statement, on: NaiveDate) -> Option<(Shares, f64)> {
+        let (shares, scales) = self.shares(on)?;
+        let common_worth = self.common_worth();
         let close = |is_common: bool| {
             self.listings
                 .iter()
@@ -739,7 +747,7 @@ impl Company {
         // some classes hardly ever trade
         let in_a_unit = || {
             let unit = self.listings.iter().find(|listing| listing.is_unit())?;
-            Some(unit.closes.get(&on)? / unit.bundle()?)
+            Some(unit.closes.get(&on)? / unit.worth(common_worth)? * common_worth)
         };
         let common =
             close(true).or_else(|| Some(close(false)? * common_worth)).or_else(in_a_unit)?;
@@ -756,7 +764,17 @@ impl Company {
                 .find(|scale| PLAUSIBLE.contains(&(value * scale / equity)))
                 .unwrap_or(1.0),
         };
-        shares.common *= common_worth;
+        let shares = Shares {
+            common: shares.common * scale,
+            preferred: shares.preferred * scale,
+        };
+        Some((shares, value * scale))
+    }
+
+    /// what the company was worth on a day, and what each unit of `listing` was
+    fn market(&self, listing: &Listing, statement: &Statement, on: NaiveDate) -> Option<Market> {
+        let (shares, value) = self.valued(statement, on)?;
+        let common_worth = self.common_worth();
         let since_then = ratio_after(&listing.splits, on);
         let (from, to) = match statement.ends_on < on {
             true => (on - Months::new(12), on),
@@ -764,8 +782,9 @@ impl Company {
         };
 
         Some(Market {
-            value: value * scale,
-            units: shares.total() * scale * since_then / listing.bundle()?,
+            value,
+            units: (shares.common * common_worth + shares.preferred) * since_then
+                / listing.worth(common_worth)?,
             price: listing.closes.get(&on)? / since_then,
             paid: listing.paid.as_ref().map(|paid| {
                 paid.iter()
@@ -802,9 +821,16 @@ impl Listing {
         order.iter().position(|number| *number == self.number()).unwrap_or(order.len())
     }
 
-    /// how many shares are in what is traded
-    fn bundle(&self) -> Option<f64> {
-        bonuses::shares_in(&self.ticker).map(f64::from)
+    /// how many preferred shares what is traded is worth, given what a common one is
+    fn worth(&self, common_worth: f64) -> Option<f64> {
+        let shares = f64::from(bonuses::shares_in(&self.ticker)?);
+        // the only unit whose shares are worth different amounts has a single common one
+        let has_common = self.is_common() || self.is_unit();
+        Some(if has_common {
+            shares - 1.0 + common_worth
+        } else {
+            shares
+        })
     }
 }
 
@@ -831,10 +857,7 @@ impl About {
         if let Some(report) = company.reports.last() {
             let on = today();
             self.reported_on = Some(report.statement.ends_on);
-            self.shares = company.listings.iter().find_map(|listing| {
-                let market = company.market(listing, &report.statement, on)?;
-                Some(market.units * listing.bundle()?)
-            });
+            self.shares = company.valued(&report.statement, on).map(|(shares, _)| shares.total());
         }
         Ok(self)
     }

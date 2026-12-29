@@ -1,4 +1,5 @@
 import type { Benchmark, Snapshot } from "@/features/dashboard/api";
+import { changeOf } from "@/features/dashboard/returns";
 
 /** the portfolio or an index, by what one real in it became on each day */
 export type Curve = { name: string; own?: boolean; growth: number[] };
@@ -81,7 +82,7 @@ export function fallsOf(growth: number[]) {
 }
 
 function changesOf(growth: number[]) {
-  return growth.slice(1).map((value, index) => value / growth[index] - 1);
+  return growth.slice(1).map((value, index) => changeOf(growth[index], value));
 }
 
 function mean(values: number[]) {

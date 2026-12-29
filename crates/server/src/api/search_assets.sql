@@ -6,6 +6,7 @@ with input as (
 matching as (
     select id, ticker, display_name, name, class,
         case
+            when ticker = query then 5
             when starts_with(ticker, query) or name = query then 4
             when starts_with(name, query) then 3
             when strpos(name, ' ' || query) > 0 then 2

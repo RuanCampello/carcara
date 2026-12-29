@@ -9,7 +9,8 @@ const SHOWN = 5;
 type Upcoming = { date: string; name: string; what: "pagamento" | "data com"; kinds: Set<string>; net: number };
 
 export function UpcomingIncome({ payments }: { payments: Payment[] }) {
-  const upcoming = soonest(payments, localToday());
+  const today = localToday();
+  const upcoming = soonest(payments, today);
 
   return (
     <section className="rounded-10 border border-default bg-card p-5">
@@ -30,10 +31,11 @@ export function UpcomingIncome({ payments }: { payments: Payment[] }) {
             key={`${date} ${name} ${what}`}
             className="flex h-11 items-center gap-4 border-t border-default"
           >
-            <span className="flex w-9 flex-col text-center">
+            <span className="flex w-9 flex-col text-center whitespace-nowrap">
               <span className="font-semibold">{Number(date.slice(-2))}</span>
               <span className="text-micro font-normal text-secondary">
                 {months[Number(date.slice(5, 7)) - 1]}
+                {date.slice(0, 4) !== today.slice(0, 4) && ` ${date.slice(2, 4)}`}
               </span>
             </span>
             <span className="flex flex-1 flex-col">

@@ -165,7 +165,7 @@ pub async fn lately(
         where asset_id = any($1) and kind = 'shares' and ex_date > $2
         union all
         select asset_id, record_date, per_unit::float8 from payout
-        where asset_id = any($1) and kind = 'capital_return' and record_date > $2",
+        where asset_id = any($1) and kind in ('capital_return', 'installment') and record_date > $2",
     )
     .bind(asset_ids)
     .bind(since)

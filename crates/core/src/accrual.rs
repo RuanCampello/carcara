@@ -83,7 +83,12 @@ impl Terms {
     /// what the lots, given oldest first, are worth the day after the last CDI point, before taxes
     /// `None` without the indices to tell, or when the amount is too large for a `Decimal`
     pub fn value(&self, lots: &VecDeque<Lot>, indices: &Indices) -> Option<Decimal> {
-        let end = indices.cdi.last()?.on.succ_opt()?.min(self.matures_on);
+        self.value_on(NaiveDate::MAX, lots, indices)
+    }
+
+    /// what they were worth at the start of a day, or the last one that can be told before it
+    fn value_on(&self, day: NaiveDate, lots: &VecDeque<Lot>, indices: &Indices) -> Option<Decimal> {
+        let end = indices.cdi.last()?.on.succ_opt()?.min(self.matures_on).min(day);
         let mut days = indices.cdi.iter().rev().skip_while(|day| day.on >= end).peekable();
         let mut compounded = Decimal::ONE;
         let mut business_days = 0u32;
@@ -110,23 +115,24 @@ impl Terms {
         })
     }
 
-    /// what the lots are worth to whoever redeems all of them, one without the indices to tell
+    /// what the lots are worth to whoever redeems all of them on a day, one without the indices to tell
     /// being worth what was put into it
-    pub fn redeemable(&self, lots: &VecDeque<Lot>, indices: &Indices) -> Decimal {
-        lots.iter().map(|&lot| self.worth(lot, indices)).sum()
+    pub fn redeemable(&self, day: NaiveDate, lots: &VecDeque<Lot>, indices: &Indices) -> Decimal {
+        lots.iter().map(|&lot| self.worth(day, lot, indices)).sum()
     }
 
     /// how much had been put into an amount that leaves the lots, given and taken oldest first
     /// `None` when it is more than is redeemable
     pub fn principal(
         &self,
+        day: NaiveDate,
         lots: &VecDeque<Lot>,
         indices: &Indices,
         mut amount: Decimal,
     ) -> Option<Decimal> {
         let mut principal = Decimal::ZERO;
         for &lot in lots {
-            let worth = self.worth(lot, indices);
+            let worth = self.worth(day, lot, indices);
             if amount < worth {
                 let part = (lot.principal * amount / worth).round_dp(2).max(CENT);
                 return Some(principal + part.min(lot.principal));
@@ -139,8 +145,8 @@ impl Terms {
         (amount < CENT).then_some(principal)
     }
 
-    fn worth(&self, lot: Lot, indices: &Indices) -> Decimal {
-        self.value(&VecDeque::from([lot]), indices).unwrap_or(lot.principal)
+    fn worth(&self, day: NaiveDate, lot: Lot, indices: &Indices) -> Decimal {
+        self.value_on(day, &VecDeque::from([lot]), indices).unwrap_or(lot.principal)
     }
 }
 
@@ -301,10 +307,17 @@ mod tests {
     fn an_amount_that_leaves_takes_its_part_of_the_earnings_along() {
         let terms = Terms { yields: cdi("104", "0"), matures_on: date("2030-01-01") };
         let lots = VecDeque::from([lot("2026-12-12", "1000"), lot("2026-12-16", "2000")]);
-        let principal = |amount| terms.principal(&lots, &december(), decimal(amount));
+        let principal =
+            |amount| terms.principal(date("2026-12-17"), &lots, &december(), decimal(amount));
 
-        assert_eq!(terms.redeemable(&lots, &december()).round_dp(2), decimal("3001.87"));
-        assert_eq!(terms.redeemable(&lots, &Indices::default()), decimal("3000"));
+        assert_eq!(
+            terms.redeemable(date("2026-12-17"), &lots, &december()).round_dp(2),
+            decimal("3001.87")
+        );
+        assert_eq!(
+            terms.redeemable(date("2026-12-17"), &lots, &Indices::default()),
+            decimal("3000")
+        );
 
         // the oldest lot is worth 1001.25 and the whole 3001.87
         assert_eq!(principal("100"), Some(decimal("99.88")));
@@ -314,9 +327,28 @@ mod tests {
         assert_eq!(principal("3001.88"), Some(decimal("3000")));
         assert_eq!(principal("3001.90"), None);
         assert_eq!(
-            terms.principal(&lots, &Indices::default(), decimal("1500")),
+            terms.principal(date("2026-12-17"), &lots, &Indices::default(), decimal("1500")),
             Some(decimal("1500"))
         );
+    }
+
+    #[test]
+    fn a_redemption_after_a_weekend_takes_its_inflation_along() {
+        let terms = Terms {
+            yields: Yield::Ipca { spread: decimal("6") },
+            matures_on: date("2030-01-01"),
+        };
+        let lots = VecDeque::from([lot("2026-12-14", "1000")]);
+        let indices = Indices {
+            cdi: points(&[("2026-12-17", "0"), ("2026-12-18", "0"), ("2026-12-21", "0")]),
+            ..december()
+        };
+        let worth = |day| terms.redeemable(date(day), &lots, &indices);
+        let inflation = |day| inflation(&indices.ipca, date("2026-12-14"), date(day)).unwrap();
+
+        let earned = worth("2026-12-19") / inflation("2026-12-19");
+        assert_eq!(worth("2026-12-21").round_dp(8), (earned * inflation("2026-12-21")).round_dp(8));
+        assert!(worth("2026-12-21") > worth("2026-12-19"));
     }
 
     #[test]

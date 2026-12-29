@@ -52,10 +52,19 @@ pub enum Change {
     Mature,
 }
 
+/// a price of a day as it would be after the splits that came later
+pub fn restated(price: Decimal, on: NaiveDate, events: &[Event]) -> Decimal {
+    events
+        .iter()
+        .filter(|event| event.on > on)
+        .fold(price, |price, event| price * event.change.price_ratio())
+}
+
 impl Position {
     /// works out the position left by the events of a single asset, given in
     /// any order
-    /// trades have no time of day, so within a date splits come first, then buys, then sells,
+    /// trades have no time of day, so within a date splits come first, reverse ones before the
+    /// others as companies do to be rid of fractions, then buys, then sells,
     /// and whatever is left matures
     pub fn from_events(mut events: Vec<Event>) -> Result<Self, Oversold> {
         events.sort_by_key(|event| (event.on, event.change.precedence()));
@@ -115,12 +124,27 @@ impl Position {
 }
 
 impl Change {
+    /// what is left of the price of a unit
+    pub(crate) fn price_ratio(&self) -> Decimal {
+        match self {
+            Self::Split { numerator, denominator, .. } => {
+                Decimal::from(denominator.get()) / Decimal::from(numerator.get())
+            },
+            _ => Decimal::ONE,
+        }
+    }
+
+    pub const fn is_reverse_split(&self) -> bool {
+        matches!(self, Self::Split { numerator, denominator, .. } if numerator.get() < denominator.get())
+    }
+
     pub(crate) const fn precedence(&self) -> u8 {
         match self {
-            Self::Split { .. } | Self::Installment { .. } => 0,
-            Self::Buy { .. } => 1,
-            Self::Sell { .. } => 2,
-            Self::Mature => 3,
+            Self::Split { .. } if self.is_reverse_split() => 0,
+            Self::Split { .. } | Self::Installment { .. } => 1,
+            Self::Buy { .. } => 2,
+            Self::Sell { .. } => 3,
+            Self::Mature => 4,
         }
     }
 }
@@ -148,6 +172,19 @@ mod tests {
 
     fn sell(on: &str, quantity: &str) -> Event {
         event(on, Change::Sell { quantity: decimal(quantity) })
+    }
+
+    #[test]
+    fn groups_before_splitting_on_the_same_day() {
+        let events = vec![
+            split("2021-06-28", 100, 1),
+            split("2021-06-28", 1, 100),
+            buy("2021-01-04", "2888", "10", "0"),
+        ];
+        let position = Position::from_events(events).unwrap();
+
+        assert_eq!(position.quantity(), decimal("2800"));
+        assert_eq!(position.cost().round_dp(6), decimal("28000"));
     }
 
     fn split(on: &str, numerator: u32, denominator: u32) -> Event {

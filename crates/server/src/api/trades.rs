@@ -194,7 +194,8 @@ pub async fn events(
         from corporate_event
         left join corporate_event_detail as detail on event_id = id and user_id = $1
         where asset_id in (select asset_id from trade where user_id = $1)
-            and ($2 is null or asset_id = $2)",
+            and ($2 is null or asset_id = $2)
+        order by ex_date, kind",
     )
     .bind(user_id)
     .bind(asset_id)

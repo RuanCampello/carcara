@@ -38,6 +38,7 @@ pub struct Replaced {
 
 /// what was held at the start of the day of a redemption
 struct Held {
+    on: NaiveDate,
     terms: Terms,
     lots: VecDeque<Lot>,
     indices: Indices,
@@ -96,7 +97,8 @@ impl Redemption {
         let (amount, principal) = match self.amount {
             Some(amount) => {
                 trades::ensure_amount(amount)?;
-                let principal = held.terms.principal(&held.lots, &held.indices, amount);
+                let principal =
+                    held.terms.principal(redeemed_on, &held.lots, &held.indices, amount);
                 (amount, principal.ok_or(Error::Uncovered(redeemed_on))?)
             },
             None => (held.worth(), held.lots.iter().map(|lot| lot.principal).sum()),
@@ -140,18 +142,20 @@ impl Source {
 
         let mut events: Vec<_> = moved.into_iter().map(Into::into).collect();
         let lots = accrual::lots(&mut events);
-        let mut indices = match lots.front() {
+        let indices = match lots.front() {
             Some(oldest) => fixed_income::indices(connection, oldest.applied_on).await?,
             None => Indices::default(),
         };
-        indices.cdi.retain(|day| day.on < redeemed_on);
 
-        Ok(Held { terms, lots, indices })
+        Ok(Held { on: redeemed_on, terms, lots, indices })
     }
 }
 
 impl Held {
     fn worth(&self) -> Decimal {
-        self.terms.redeemable(&self.lots, &self.indices).round_dp(2).normalize()
+        self.terms
+            .redeemable(self.on, &self.lots, &self.indices)
+            .round_dp(2)
+            .normalize()
     }
 }

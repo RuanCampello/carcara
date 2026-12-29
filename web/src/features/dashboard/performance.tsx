@@ -5,6 +5,7 @@ import { formatExactChange, formatDate, formatWholeShare } from "@/lib/format";
 import { nearestPoint } from "@/lib/pointer";
 import { depthOn, ticksFor } from "@/lib/ticks";
 import type { Benchmark, Snapshot } from "./api";
+import { changeOf } from "./returns";
 import { sliceSpan, spanLabel, spans, type Span } from "./span";
 
 type Series = "growth" | Benchmark;
@@ -191,7 +192,7 @@ function rebase(history: Snapshot[], span: Span): Point[] {
   const { before, days } = sliceSpan(history, span);
   // the first day already grew, since something was bought during it
   const base = before ?? { ...history[0], growth: 1, cdi: 1 };
-  const since = (day: Snapshot, series: Series) => (day[series] ?? 1) / (base[series] ?? 1) - 1;
+  const since = (day: Snapshot, series: Series) => changeOf(base[series] ?? 1, day[series] ?? 1);
   return (before ? [before, ...days] : days).map((day) => ({
     on: day.on,
     growth: since(day, "growth"),

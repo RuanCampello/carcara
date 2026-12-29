@@ -1,5 +1,5 @@
 import type { Snapshot } from "@/features/dashboard/api";
-import { periodsBy, startOf, yearlyGrowth } from "@/features/dashboard/returns";
+import { changeOf, periodsBy, startOf, yearlyGrowth } from "@/features/dashboard/returns";
 import { formatChange } from "@/lib/format";
 
 type Row = { label: string; change: number };
@@ -9,7 +9,7 @@ export function YearlyReturns({ history }: { history: Snapshot[] }) {
   const latest = history[history.length - 1];
   const lastYears = (years: number) => {
     const start = startOf(history, years * 12);
-    return start === -1 ? null : (latest.growth / history[start].growth) ** (1 / years) - 1;
+    return start === -1 ? null : (1 + changeOf(history[start].growth, latest.growth)) ** (1 / years) - 1;
   };
   const spans = [
     { label: "Desde o início", change: yearlyGrowth(history) },

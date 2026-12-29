@@ -21,9 +21,14 @@ export function periodsBy(history: Snapshot[], keyOf: (date: string) => string):
   );
   return lasts.map((last, index) => ({
     last,
-    change: last.growth / (index === 0 ? 1 : lasts[index - 1].growth) - 1,
-    cdi: last.cdi / (index === 0 ? 1 : lasts[index - 1].cdi) - 1,
+    change: changeOf(index === 0 ? 1 : lasts[index - 1].growth, last.growth),
+    cdi: changeOf(index === 0 ? 1 : lasts[index - 1].cdi, last.cdi),
   }));
+}
+
+/** from one growth to a later one, or none once everything was lost */
+export function changeOf(before: number, after: number) {
+  return before === 0 ? 0 : after / before - 1;
 }
 
 export function monthOf(date: string) {
