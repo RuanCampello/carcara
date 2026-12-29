@@ -1420,6 +1420,24 @@ mod tests {
         assert_eq!(trade(&router, bought).await.0, StatusCode::CREATED);
         let position = &fetch(&router, "/api/positions").await[0];
         assert_eq!((&position["cost"], &position["value"]), (&json!("990"), &json!("1000")));
+
+        // more of a class than any other search shows
+        sqlx::query(
+            "with title as (
+                insert into asset (class, name)
+                select 'fixed_inflation', 'Tesouro IPCA+ ' || year
+                from generate_series(2030, 2069) as year
+                returning id
+            )
+            insert into quote (asset_id, quoted_on, close) select id, current_date, 1000 from title",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (query, count) in [("", 41), ("ipca", 40)] {
+            let uri = format!("/api/assets?query={query}&class=treasury");
+            assert_eq!(fetch(&router, &uri).await.as_array().unwrap().len(), count, "{query}");
+        }
     }
 
     #[sqlx::test(migrations = "../../migrations")]

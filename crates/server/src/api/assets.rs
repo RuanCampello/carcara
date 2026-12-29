@@ -80,9 +80,11 @@ pub async fn search(
     api: Api,
     Query(Search { query, class }): Query<Search>,
 ) -> Result<Json<Vec<Match>>> {
-    let limit = match class.is_some() {
-        true => MATCHES_IN_ONE_CLASS,
-        _ => MATCHES_PER_CLASS,
+    let limit = match class.as_deref() {
+        // few enough to be listed whole
+        Some("treasury" | "crypto") => i64::MAX,
+        Some(_) => MATCHES_IN_ONE_CLASS,
+        None => MATCHES_PER_CLASS,
     };
 
     let mut transaction = api.db.begin().await?;
