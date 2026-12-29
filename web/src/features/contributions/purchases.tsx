@@ -30,6 +30,14 @@ const kinds: Record<AssetClass, string> = {
   crypto: "Criptomoeda",
 };
 
+const unitNames: Partial<Record<AssetClass, string>> = {
+  stock: "ações",
+  fixed_post: "títulos",
+  fixed_pre: "títulos",
+  fixed_inflation: "títulos",
+  crypto: "",
+};
+
 /** what the user typed over a suggestion, by asset */
 export type Edits = Record<number, Edit>;
 
@@ -50,7 +58,8 @@ export function applyEdits(suggested: Purchase, subclass: Subclass, edits: Edits
   const { units, price, total } = suggested;
   const quantity =
     typed.quantity === undefined
-      ? String(units ?? total)
+      ? // a tiny part of a coin would come out as 1e-7
+        (units?.toFixed(quantityDecimals(subclass.class)) ?? String(total))
       : parseDecimal(
           typed.quantity || "0",
           units === null ? 2 : quantityDecimals(subclass.class),
@@ -291,7 +300,7 @@ function PurchaseRow({
           <td>
             <Entry
               label={`Quantidade de ${position.label}`}
-              suffix={subclass.class === "stock" ? "ações" : "cotas"}
+              suffix={unitNames[subclass.class] ?? "cotas"}
               text={typed.quantity ?? formatQuantity(units)}
               invalid={quantity === null}
               onChange={(quantity) => onEdit(position.id, { quantity })}

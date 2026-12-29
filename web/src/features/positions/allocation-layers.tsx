@@ -73,7 +73,7 @@ function Column({ slice, children }: { slice: Slice; children: ReactNode }) {
   return (
     <div
       style={{ flexGrow: slice.value }}
-      className="@container flex min-w-0 basis-0 flex-col gap-0.75"
+      className="@container flex min-w-0 basis-0 flex-col gap-0.75 overflow-hidden"
     >
       {children}
     </div>
