@@ -72,6 +72,8 @@ export async function fetchTrades(signal: AbortSignal): Promise<Trade[]> {
 /** what became, or would become, of each trade of a statement of B3 */
 export type ImportReport = {
   added: number;
+  /** new payments for lent shares */
+  lending: number;
   known: number;
   derivatives: number;
   /** of stocks and the like in the statement about fixed income, which another one has */

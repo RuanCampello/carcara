@@ -85,7 +85,7 @@ pub async fn list(api: Api) -> Result<Json<Vec<Figures>>> {
     let returns = history::returns(&mut connection, api.user_id).await?;
     let mut lately = details::lately(&mut connection, &asset_ids, since, today).await?;
     let mut received: BTreeMap<i64, (Decimal, Decimal)> = BTreeMap::new();
-    for income in income::received(&mut connection, &events).await? {
+    for income in income::received(&mut connection, api.user_id, &events).await? {
         let Some(paid_on) = income.paid_on().filter(|&on| on <= today) else {
             continue;
         };

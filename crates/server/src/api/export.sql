@@ -11,6 +11,15 @@ select json_build_object(
             where trade.user_id = $1
         ) trade
     ),
+    'lending', (
+        select coalesce(json_agg(lent order by paid_on, id), '[]')
+        from (
+            select income.id, ticker, name, paid_on, trim_scale(gross)::text as gross
+            from income
+            join asset on asset.id = asset_id
+            where income.user_id = $1 and kind = 'lending'
+        ) lent
+    ),
     'fixed_income', (
         select coalesce(json_agg(title order by name), '[]')
         from (

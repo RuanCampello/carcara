@@ -19,6 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Deserialize)]
 struct Backup {
     trades: Vec<BackedTrade>,
+    /// missing from the older ones
+    #[serde(default)]
+    lending: Vec<BackedLending>,
     fixed_income: Vec<Registered>,
     corporate_events: Vec<BackedEvent>,
     targets: BTreeMap<Class, Decimal>,
@@ -43,6 +46,14 @@ struct BackedTrade {
     quantity: Decimal,
     price: Decimal,
     fees: Decimal,
+}
+
+#[derive(Deserialize)]
+struct BackedLending {
+    #[serde(flatten)]
+    asset: Reference,
+    paid_on: NaiveDate,
+    gross: Decimal,
 }
 
 #[derive(Deserialize)]
@@ -141,6 +152,7 @@ pub async fn create(
 async fn clear(connection: &mut PgConnection, user_id: i64) -> sqlx::Result<()> {
     for statement in [
         "delete from trade where user_id = $1",
+        "delete from income where user_id = $1",
         "delete from import where user_id = $1",
         "delete from corporate_event_detail where user_id = $1",
         "delete from criterion where user_id = $1",
@@ -153,7 +165,14 @@ async fn clear(connection: &mut PgConnection, user_id: i64) -> sqlx::Result<()> 
 }
 
 async fn store(connection: &mut PgConnection, user_id: i64, backup: Backup) -> Result<Report> {
-    let Backup { trades, fixed_income, corporate_events, targets, criteria } = backup;
+    let Backup {
+        trades,
+        lending,
+        fixed_income,
+        corporate_events,
+        targets,
+        criteria,
+    } = backup;
     let mut report = Report {
         trades: trades.len(),
         criteria: criteria.iter().filter(|criterion| !criterion.archived).count(),
@@ -177,6 +196,23 @@ async fn store(connection: &mut PgConnection, user_id: i64, backup: Backup) -> R
         };
         let trade = Trade { asset_id, side, traded_on, quantity, price, fees };
         trade.insert(connection, user_id).await?;
+    }
+
+    for BackedLending { asset, paid_on, gross } in lending {
+        let Some(asset_id) = asset.find(connection, &registered, paid_on).await? else {
+            report.unknown_assets.insert(asset.ticker.unwrap_or(asset.name));
+            continue;
+        };
+        sqlx::query(
+            "insert into income (user_id, asset_id, kind, paid_on, gross)
+            values ($1, $2, 'lending', $3, $4)",
+        )
+        .bind(user_id)
+        .bind(asset_id)
+        .bind(paid_on)
+        .bind(gross)
+        .execute(&mut *connection)
+        .await?;
     }
 
     for event in corporate_events {

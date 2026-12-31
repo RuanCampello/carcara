@@ -9,19 +9,20 @@ use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use sqlx::PgConnection;
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
-/// what one payout meant for the user
+/// what one payout, or one payment for lent shares, meant for the user
 #[derive(Serialize)]
 pub struct Income {
     asset: Asset,
     kind: Kind,
-    record_date: NaiveDate,
+    /// lent shares have none, nor an amount per unit
+    record_date: Option<NaiveDate>,
     pay_date: Option<NaiveDate>,
     /// already paid, even if no source tells the day
     settled: bool,
-    per_unit: Decimal,
-    quantity: Decimal,
+    per_unit: Option<Decimal>,
+    quantity: Option<Decimal>,
     gross: Decimal,
     /// withheld before the money reaches the user
     tax: Decimal,
@@ -39,6 +40,14 @@ struct Payout {
     per_unit: Decimal,
 }
 
+#[derive(sqlx::FromRow)]
+struct Lent {
+    #[sqlx(flatten)]
+    asset: Asset,
+    paid_on: NaiveDate,
+    gross: Decimal,
+}
+
 #[derive(Clone, Copy, Serialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "payout_kind", rename_all = "snake_case")]
@@ -49,6 +58,7 @@ enum Kind {
     CapitalReturn,
     Interest,
     Installment,
+    Lending,
 }
 
 /// the tax on more than 50 thousand reais of dividends a month from one company is left out
@@ -60,12 +70,13 @@ pub async fn list(api: Api) -> Result<Json<Vec<Income>>> {
     let mut connection = api.db.acquire().await?;
     let events = trades::events(&mut connection, api.user_id, None).await?;
 
-    Ok(Json(received(&mut connection, &events).await?))
+    Ok(Json(received(&mut connection, api.user_id, &events).await?))
 }
 
 /// of the assets in `events`, latest payment first, with those still without a day on top
 pub async fn received(
     connection: &mut PgConnection,
+    user_id: i64,
     events: &BTreeMap<i64, Vec<Event>>,
 ) -> Result<Vec<Income>> {
     let payouts: Vec<Payout> = sqlx::query_as(
@@ -78,7 +89,7 @@ pub async fn received(
         order by pay_date desc nulls first, record_date desc, ticker, kind, per_unit",
     )
     .bind(events.keys().copied().collect::<Vec<_>>())
-    .fetch_all(connection)
+    .fetch_all(&mut *connection)
     .await?;
 
     let mut income = Vec::new();
@@ -94,6 +105,7 @@ pub async fn received(
         let tax = match payout.kind {
             Kind::Dividend | Kind::FiiIncome | Kind::CapitalReturn => Decimal::ZERO,
             Kind::Jcp => position.quantity() * payout.per_unit * payout.jcp_tax(),
+            Kind::Lending => unreachable!("no asset pays it to everyone"),
             Kind::Interest => payout.income_tax(&mut held, Decimal::ZERO),
             Kind::Installment => {
                 let left = events[&asset_id].iter().find_map(|event| match event.change {
@@ -112,6 +124,25 @@ pub async fn received(
         income.push(Income::new(payout, position.quantity(), tax));
     }
 
+    let lent: Vec<Lent> = sqlx::query_as(
+        "select asset.id, ticker, name, class::text, product, paid_on, trim_scale(gross) as gross
+        from income
+        join asset on asset.id = income.asset_id
+        left join fixed_income on fixed_income.asset_id = asset.id
+        where income.user_id = $1 and kind = 'lending' and asset.id = any($2)
+        order by income.id",
+    )
+    .bind(user_id)
+    .bind(events.keys().copied().collect::<Vec<_>>())
+    .fetch_all(connection)
+    .await?;
+    // until the purchases are registered there is nothing for it to be a return of
+    let lent = lent
+        .into_iter()
+        .filter(|lent| events[&lent.asset.id].iter().any(|event| event.on <= lent.paid_on));
+    income.extend(lent.map(Income::from));
+    income.sort_by_key(|income| Reverse(income.pay_date.unwrap_or(NaiveDate::MAX)));
+
     Ok(income)
 }
 
@@ -124,8 +155,12 @@ pub fn jcp_tax(paid_on: NaiveDate) -> Decimal {
 }
 
 impl Income {
-    pub const fn record_date(&self) -> NaiveDate {
+    /// the first day whose price no longer has it, or on which it was paid if it never had
+    pub fn counts_from(&self) -> NaiveDate {
         self.record_date
+            .map(|date| date.succ_opt().expect("a day after"))
+            .or(self.pay_date)
+            .expect("what has no record date was paid")
     }
 
     pub const fn asset_id(&self) -> i64 {
@@ -135,7 +170,7 @@ impl Income {
     /// or the record date, when all that is known is that it was paid
     pub const fn paid_on(&self) -> Option<NaiveDate> {
         if self.settled {
-            Some(self.record_date)
+            self.record_date
         } else {
             self.pay_date
         }
@@ -153,13 +188,30 @@ impl Income {
         Self {
             asset,
             kind,
-            record_date,
+            record_date: Some(record_date),
             pay_date,
             settled,
-            per_unit,
-            quantity: tidy(quantity),
+            per_unit: Some(per_unit),
+            quantity: Some(tidy(quantity)),
             gross: tidy(gross),
             tax: tidy(tax),
+        }
+    }
+}
+
+impl From<Lent> for Income {
+    fn from(Lent { asset, paid_on, gross }: Lent) -> Self {
+        Self {
+            asset,
+            kind: Kind::Lending,
+            record_date: None,
+            pay_date: Some(paid_on),
+            settled: false,
+            per_unit: None,
+            quantity: None,
+            gross,
+            // taxed as fixed income, by a contract that lasts days or a few weeks
+            tax: (gross * treasury::income_tax(0)).normalize(),
         }
     }
 }

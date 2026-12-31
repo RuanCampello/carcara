@@ -12,6 +12,7 @@ use carcara_importers::{
     spreadsheet::{self, Side},
 };
 use chrono::NaiveDate;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +32,8 @@ pub struct Options {
 #[derive(Debug, Default, Serialize)]
 pub struct Report {
     pub added: usize,
+    /// what was paid for lent shares, of what is new
+    pub lending: usize,
     /// already stored, by an earlier import or by hand
     pub known: usize,
     pub derivatives: usize,
@@ -85,7 +88,7 @@ pub async fn create(
     import.finish(&mut report).await?;
 
     // a preview goes all the way and takes it back, so that it never differs from the import
-    if preview || report.added == 0 {
+    if preview || report.added + report.lending == 0 {
         transaction.rollback().await?;
     } else {
         transaction.commit().await?;
@@ -223,6 +226,34 @@ impl<'a> Import<'a> {
         trades.push(id);
 
         Ok(id)
+    }
+
+    /// `false` when there are already as many equal ones on that day
+    pub async fn add_lending(
+        &mut self,
+        asset_id: i64,
+        on: NaiveDate,
+        gross: Decimal,
+        times: i64,
+    ) -> sqlx::Result<bool> {
+        let added = sqlx::query(
+            "insert into income (user_id, asset_id, import_id, kind, paid_on, gross)
+            select $1, $2, $3, 'lending', $4, $5
+            where (
+                select count(*) from income
+                where (user_id, asset_id, kind, paid_on, gross) = ($1, $2, 'lending', $4, $5)
+            ) < $6",
+        )
+        .bind(self.user_id)
+        .bind(asset_id)
+        .bind(self.id)
+        .bind(on)
+        .bind(gross)
+        .bind(times)
+        .execute(&mut *self.connection)
+        .await?;
+
+        Ok(added.rows_affected() > 0)
     }
 
     /// takes back what was added to the assets that do not add up

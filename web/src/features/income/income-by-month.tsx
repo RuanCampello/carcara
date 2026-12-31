@@ -13,10 +13,19 @@ const kindNames: Record<IncomeKind, string> = {
   capital_return: "Restituições",
   interest: "Juros",
   installment: "Parcelas",
+  lending: "Aluguéis",
 };
 
 /** from the kind that paid the most to the least */
-const colours = ["bg-accent", "bg-accent-70", "bg-accent-45", "bg-accent-20", "bg-raised", "bg-raised"];
+const colours = [
+  "bg-accent",
+  "bg-accent-70",
+  "bg-accent-45",
+  "bg-accent-20",
+  "bg-raised",
+  "bg-raised",
+  "bg-raised",
+];
 
 /** each month split by kind, with the amounts of the month or kind being pointed at */
 export function IncomeByMonth({

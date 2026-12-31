@@ -101,11 +101,13 @@ function Detail({
   return (
     <div className="pb-4 motion-safe:animate-unfold">
       <p className="font-semibold">{nameOf(payment)}</p>
-      <p className="text-caption text-secondary">{title}</p>
-      <p className="pb-2.5 text-caption text-secondary tabular-nums">
-        <Money mask="••••">{formatQuantity(Number(payment.quantity))}</Money> × R${" "}
-        {formatDecimal(Number(payment.per_unit))}
-      </p>
+      <p className="text-caption text-secondary last-of-type:pb-2.5">{title}</p>
+      {payment.per_unit !== null && (
+        <p className="pb-2.5 text-caption text-secondary tabular-nums">
+          <Money mask="••••">{formatQuantity(Number(payment.quantity))}</Money> × R${" "}
+          {formatDecimal(Number(payment.per_unit))}
+        </p>
+      )}
       <dl>{children}</dl>
     </div>
   );

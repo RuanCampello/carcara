@@ -398,13 +398,13 @@ function incomeRows({ income }: PositionDetails): PastEntry[] {
         // the ones still without a day come first
         on: pay_date ?? "9999",
         cells: [
-          pay_date ? formatDate(pay_date) : `com ${formatDate(record_date)}`,
+          pay_date ? formatDate(pay_date) : record_date && `com ${formatDate(record_date)}`,
           <span className="flex items-center gap-2">
             <HandCoinsIcon size={18} />
             {kindLabels[kind]}
           </span>,
-          <Money mask="••••">{formatQuantity(Number(quantity))}</Money>,
-          `R$ ${formatDecimal(Number(per_unit))}`,
+          quantity === null ? "–" : <Money mask="••••">{formatQuantity(Number(quantity))}</Money>,
+          per_unit === null ? "–" : `R$ ${formatDecimal(Number(per_unit))}`,
           <Money>{formatReais(Number(tax))}</Money>,
           <Money>{formatReais(net)}</Money>,
         ],

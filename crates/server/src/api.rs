@@ -1519,7 +1519,7 @@ mod tests {
         let typed = json!({ "asset_id": itsa4, "side": "buy", "traded_on": "2026-01-05",
             "quantity": "10", "price": "12", "fees": "0.5" });
         trade(&router, typed).await;
-        let expected = json!({ "added": 3, "known": 1, "derivatives": 0, "listed": 0,
+        let expected = json!({ "added": 3, "lending": 0, "known": 1, "derivatives": 0, "listed": 0,
             "since": "2026-01-02", "earlier_sales": 1, "earlier": ["ITSA4"],
             "unknown_tickers": ["PETR1"], "uncovered_tickers": ["PETR4"], "typed": [],
             "unrecognised": [], "titles": [] });
@@ -1612,6 +1612,7 @@ mod tests {
                 [0.25, 521.46, 130.37],
             ),
             ("Credito", "06/01/2026", "APLICAÇÃO", "CDB - NEW", [30000.0, 0.01, 300.0]),
+            ("Credito", "06/01/2026", "Empréstimo", "GONE3 - GONE", [0.0, 0.0, 1.0]),
             (
                 "Credito",
                 "05/01/2026",
@@ -1632,10 +1633,10 @@ mod tests {
             send(&router, Request::post(uri).body(file.clone().into()).unwrap()).await
         };
 
-        // already typed by hand, which tells what is the title of that code
+        // already typed by hand, on the day before and a cent off, which tells what is the title of that code
         let lca = json!({ "product": "lca", "issuer": "Inter", "yield": "cdi_percent",
             "rate": "90", "matures_on": "2030-01-08", "liquidity_days": 0,
-            "applied_on": "2026-01-08", "amount": "2142.43" });
+            "applied_on": "2026-01-07", "amount": "2142.42" });
         send_json(&router, Method::POST, "/api/fixed-income", lca).await;
 
         let (status, report) = import(true, "[]").await;
@@ -1676,6 +1677,89 @@ mod tests {
         let (_, again) = import(false, "[]").await;
         assert_eq!((&again["added"], &again["known"]), (&json!(0), &json!(5)));
         assert_eq!(import(false, "nonsense").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn counts_what_lent_shares_paid_as_income(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        let viva3 = asset(&pool, "VIVA3", "VIVARA").await;
+        for day in ["2026-01-05", "2026-01-06", "2026-01-07"] {
+            sqlx::query(
+                "with quoted as (insert into quote values ($1, $2::date, 10))
+                insert into index_point values ('cdi', $2::date, 0.05)",
+            )
+            .bind(viva3)
+            .bind(day)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let mut workbook = rust_xlsxwriter::Workbook::new();
+        let sheet = workbook.add_worksheet();
+        let header = [
+            "Entrada/Saída",
+            "Data",
+            "Movimentação",
+            "Produto",
+            "Instituição",
+            "Quantidade",
+            "Preço unitário",
+            "Valor da Operação",
+        ];
+        sheet.write_row(0, 0, header).unwrap();
+        // two equal ones on the same day are two, and what gives a dividend back is already counted
+        for (row, (on, kind, amount)) in (1..).zip([
+            ("06/01/2026", "Empréstimo", 2.0),
+            ("06/01/2026", "Empréstimo", 2.0),
+            ("06/01/2026", "Reembolso", 9.0),
+            ("02/01/2026", "Empréstimo", 5.0),
+        ]) {
+            sheet
+                .write_row(row, 0, ["Credito", on, kind, "VIVA3 - VIVARA", "BANCO"])
+                .unwrap()
+                .write_row(row, 5, [0.0, 0.0, amount])
+                .unwrap();
+        }
+        let file = workbook.save_to_buffer().unwrap();
+        let import = async |preview: bool| {
+            let uri = format!("/api/imports?filename=m.xlsx&preview={preview}");
+            send(&router, Request::post(uri).body(file.clone().into()).unwrap()).await.1
+        };
+
+        assert_eq!(import(true).await["lending"], 3);
+        let report = import(false).await;
+        assert_eq!((&report["lending"], &report["listed"]), (&json!(3), &json!(1)));
+        let again = import(false).await;
+        assert_eq!((&again["lending"], &again["known"]), (&json!(0), &json!(3)));
+        assert_eq!(fetch(&router, "/api/income").await, json!([]));
+
+        let bought = json!({ "asset_id": viva3, "side": "buy", "traded_on": "2026-01-05",
+            "quantity": "10", "price": "10" });
+        trade(&router, bought).await;
+
+        // the one from before the purchase is left out
+        let income = fetch(&router, "/api/income").await;
+        assert_eq!(income.as_array().unwrap().len(), 2);
+        assert_eq!(
+            (
+                &income[0]["kind"],
+                &income[0]["pay_date"],
+                &income[0]["gross"],
+                &income[0]["tax"]
+            ),
+            (&json!("lending"), &json!("2026-01-06"), &json!("2"), &json!("0.45"))
+        );
+        assert_eq!(
+            (&income[0]["record_date"], &income[0]["per_unit"]),
+            (&json!(null), &json!(null))
+        );
+
+        // 3.10 after taxes over 100, on the day it was paid
+        let history = fetch(&router, "/api/history").await;
+        let growth = |day: usize| history[day]["growth"].as_f64().unwrap();
+        assert!((growth(0) - 1.0).abs() < 1e-9, "{history}");
+        assert!((growth(1) - 1.031).abs() < 1e-9, "{history}");
+        assert!((growth(2) - 1.031).abs() < 1e-9, "{history}");
     }
 
     #[sqlx::test(migrations = "../../migrations")]
@@ -1838,6 +1922,14 @@ mod tests {
         // two of the same name are still two
         send_json(&router, Method::POST, "/api/fixed-income", new_cdb()).await;
         send_json(&router, Method::POST, "/api/fixed-income", new_cdb()).await;
+        sqlx::query(
+            "insert into income (user_id, asset_id, kind, paid_on, gross)
+            values (1, $1, 'lending', '2026-01-20', 0.08)",
+        )
+        .bind(itsa4)
+        .execute(&pool)
+        .await
+        .unwrap();
         let half =
             json!([{ "class": "stock", "percent": "60" }, { "class": "fii", "percent": "40" }]);
         send_json(&router, Method::PUT, "/api/targets", half).await;

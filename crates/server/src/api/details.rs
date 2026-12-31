@@ -107,7 +107,7 @@ pub async fn show(api: Api, Path(asset_id): Path<i64>) -> Result<Json<Details>> 
 
     Ok(Json(Details {
         trades: trades::listed(&mut connection, api.user_id, Some(asset_id)).await?,
-        income: income::received(&mut connection, &events).await?,
+        income: income::received(&mut connection, api.user_id, &events).await?,
         history: history::of_asset(&mut connection, api.user_id, asset_id).await?,
         events: corporate_events::applied(&mut connection, api.user_id, &events).await?,
         paid_per_unit,

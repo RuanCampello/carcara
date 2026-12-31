@@ -13,6 +13,7 @@ export const kindLabels: Record<IncomeKind, string> = {
   capital_return: "Restituição de capital",
   interest: "Juros",
   installment: "Parcela",
+  lending: "Aluguel",
 };
 
 export function toPayment(income: Income): Payment {

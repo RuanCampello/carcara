@@ -65,7 +65,7 @@ function soonest(payments: Payment[], today: string) {
   };
   for (const payment of payments) {
     if (payment.pay_date && payment.pay_date > today) add(payment.pay_date, "pagamento", payment);
-    if (payment.record_date >= today) add(payment.record_date, "data com", payment);
+    if (payment.record_date && payment.record_date >= today) add(payment.record_date, "data com", payment);
   }
   return [...entries.values()].sort((a, b) => a.date.localeCompare(b.date));
 }

@@ -18,6 +18,7 @@ const filters: Record<Filter, string> = {
   capital_return: "Restituições",
   interest: "Juros",
   installment: "Parcelas",
+  lending: "Aluguéis",
   record: "Data com",
 };
 
@@ -34,7 +35,7 @@ function isOfTreasury(kind: string) {
 
 /** what few assets pay is left out until something paid it */
 function isOffered(option: Filter, payments: Payment[]) {
-  const isRare = option === "capital_return" || isOfTreasury(option);
+  const isRare = option === "capital_return" || option === "lending" || isOfTreasury(option);
   return !isRare || payments.some(({ kind }) => kind === option);
 }
 

@@ -235,7 +235,7 @@ impl Ledger {
         };
 
         let events = trades::events(connection, user_id, asset_id).await?;
-        let received = income::received(connection, &events).await?;
+        let received = income::received(connection, user_id, &events).await?;
         let applied = corporate_events::applied(connection, user_id, &events).await?;
         let matured = maturities::received(connection, &events).await?;
         let asset_ids: Vec<_> = events.keys().copied().collect();
@@ -247,7 +247,7 @@ impl Ledger {
             .iter()
             .map(|income| {
                 let asset_id = income.asset_id();
-                let next = income.record_date().succ_opt().expect("a day after");
+                let next = income.counts_from();
                 let closes = closes.get(&asset_id).map(Vec::as_slice).unwrap_or_default();
                 let close = closes.get(closes.partition_point(|close| close.on < next));
                 let trade = moved

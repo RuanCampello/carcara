@@ -77,7 +77,8 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
     send(file, true);
   };
 
-  const ready = report !== null && (report.added > 0 || answers.length > 0);
+  const news = report ? report.added + report.lending : 0;
+  const ready = report !== null && (news > 0 || answers.length > 0);
 
   return (
     <Dialog title="Importar da B3" className="w-120" onClose={onClose}>
@@ -97,7 +98,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
           <span className="text-caption text-secondary">
             Negociação para ações, FIIs e ETFs
             <br />
-            Movimentação para renda fixa e Tesouro
+            Movimentação para renda fixa, Tesouro e aluguel de ações
           </span>
           <span className="text-caption text-secondary">investidor.b3.com.br › Extratos › Excel</span>
           <input
@@ -126,7 +127,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
         )}
         <DialogError>{error}</DialogError>
         <DialogActions
-          confirm={report?.added && titles.length === 0 ? `Importar ${report.added}` : "Importar"}
+          confirm={news > 0 && titles.length === 0 ? `Importar ${news}` : "Importar"}
           disabled={!ready}
           busy={busy}
           onCancel={onClose}
@@ -170,7 +171,7 @@ function Title({
 }
 
 function Preview({ report }: { report: ImportReport }) {
-  const { added, known, derivatives, listed, since, earlier_sales, earlier } = report;
+  const { added, lending, known, derivatives, listed, since, earlier_sales, earlier } = report;
   const { unknown_tickers, uncovered_tickers, typed, unrecognised } = report;
   const missing = [...new Set([...earlier, ...uncovered_tickers])];
 
@@ -178,6 +179,7 @@ function Preview({ report }: { report: ImportReport }) {
     <div className="flex flex-col gap-3 motion-safe:animate-unfold">
       <dl className="tabular-nums">
         <Row label="Lançamentos novos">{added}</Row>
+        {lending > 0 && <Row label="Aluguéis de ações novos">{lending}</Row>}
         {known > 0 && <Row label="Já registrados">{known}</Row>}
         {listed > 0 && <Row label="De ações e FIIs, que vêm da Negociação">{listed}</Row>}
         {derivatives > 0 && <Row label="Opções e termo, ignorados">{derivatives}</Row>}

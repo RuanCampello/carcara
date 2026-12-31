@@ -5,7 +5,7 @@ use super::{
     imports::{Import, Report},
     trades::{Side, Trade},
 };
-use carcara_importers::movement::{self, Movement, Registered, Statement, Title};
+use carcara_importers::movement::{self, Lending, Movement, Registered, Statement, Title};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -39,11 +39,17 @@ struct Coded {
     principal: Decimal,
 }
 
-/// stores what the user put into and took out of fixed income
+/// b3 dates a movement by when the money moved, some days after the user ordered it, when there is
+/// a weekend or a holiday in between
+const DAYS_TO_SETTLE: i32 = 5;
+/// between what b3 and the broker made of the same movement
+const ROUNDING: Decimal = Decimal::from_parts(2, 0, 0, false, 2);
+
+/// stores what the user put into and took out of fixed income, and got for lending shares
 /// a title without an answer is left out and told in the report
 pub async fn store(
     import: &mut Import<'_>,
-    Statement { mut movements, since, listed, unrecognised }: Statement,
+    Statement { mut movements, lending, since, listed, unrecognised }: Statement,
     answers: Vec<Answer>,
 ) -> Result<Report> {
     let mut report = Report { since, listed, unrecognised, ..Report::default() };
@@ -61,9 +67,50 @@ pub async fn store(
             },
         }
     }
+    lent(import, &mut report, &lending).await?;
     report.titles = unanswered.into_values().collect();
 
     Ok(report)
+}
+
+async fn lent(
+    import: &mut Import<'_>,
+    report: &mut Report,
+    lending: &[Lending],
+) -> sqlx::Result<()> {
+    let mut seen: HashMap<_, i64> = HashMap::new();
+
+    for Lending { ticker, on, gross } in lending {
+        // a ticker may have been of one asset up to some day, and of another since
+        let asset_id: Option<i64> = sqlx::query_scalar(
+            "select id from (
+                select asset_id as id, until from former_ticker where ticker = $1 and until >= $2
+                union all
+                select id, 'infinity' from asset where user_id is null and ticker = $1
+            ) found
+            order by until
+            limit 1",
+        )
+        .bind(ticker)
+        .bind(on)
+        .fetch_optional(&mut *import.connection)
+        .await?;
+        let Some(asset_id) = asset_id else {
+            report.unknown_tickers.insert(ticker.clone());
+            continue;
+        };
+
+        // equal payments of one day are told apart by how many there are
+        let times = seen.entry((asset_id, on, gross)).or_default();
+        *times += 1;
+        if import.add_lending(asset_id, *on, *gross, *times).await? {
+            report.lending += 1;
+        } else {
+            report.known += 1;
+        }
+    }
+
+    Ok(())
 }
 
 async fn treasury(
@@ -97,8 +144,10 @@ async fn treasury(
         "update trade set fingerprint = $1
         where id = (
             select id from trade
-            where user_id = $2 and asset_id = $3 and side = $4 and traded_on = $5
+            where user_id = $2 and asset_id = $3 and side = $4
+                and traded_on between $5::date - $7 and $5
                 and quantity = $6 and fingerprint is null
+            order by traded_on desc, id
             limit 1
         )",
     );
@@ -113,6 +162,7 @@ async fn treasury(
         .bind(trade.side)
         .bind(trade.traded_on)
         .bind(trade.quantity)
+        .bind(DAYS_TO_SETTLE)
         .execute(&mut *import.connection)
         .await?;
     if typed.rows_affected() > 0 {
@@ -211,7 +261,7 @@ async fn registered(
     Ok(())
 }
 
-/// an equal movement typed by hand is taken to be this one, which tells the code of its title
+/// a movement typed by hand with the same amount is taken to be this one, which tells the code of its title
 async fn mark_typed(
     import: &mut Import<'_>,
     movement: &Movement,
@@ -225,9 +275,10 @@ async fn mark_typed(
             select trade.id
             from trade
             join fixed_income using (asset_id)
-            where user_id = $4 and product = $5 and side = $6 and traded_on = $7
-                and round(quantity * price, 2) = $8 and fingerprint is null
-            order by asset_id in (
+            where user_id = $4 and product = $5 and side = $6
+                and traded_on between $7::date - $9 and $7
+                and abs(round(quantity * price, 2) - $8) <= $10 and fingerprint is null
+            order by traded_on desc, asset_id in (
                 select asset_id from trade where user_id = $4 and code = $2
             ) desc, trade.id
             limit 1
@@ -241,6 +292,8 @@ async fn mark_typed(
     .bind(Side::from(movement.side))
     .bind(movement.on)
     .bind(movement.amount)
+    .bind(DAYS_TO_SETTLE)
+    .bind(ROUNDING)
     .execute(&mut *import.connection)
     .await?;
 
