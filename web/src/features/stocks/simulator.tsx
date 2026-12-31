@@ -5,7 +5,7 @@ import { Switch } from "@/components/switch";
 import { internalReturn } from "@/features/dashboard/returns";
 import { parseDecimal } from "@/lib/decimal";
 import { formatRoundReais, formatShare, formatWholeReais, monthNames } from "@/lib/format";
-import { fetchStock, type Day, type Stock } from "./api";
+import { fetchStock, type Day } from "./api";
 import { Card } from "./card";
 import { Lines, type LineSeries } from "./lines";
 import { axisOf, daysOf, placesOf, spans, type Span } from "./span";
@@ -43,17 +43,27 @@ const others = [
   { stroke: "stroke-series-sp500", colour: "bg-series-sp500" },
 ];
 
+/** a stock, or a fund whose days are the ones since when what it paid is known */
+export type Simulated = { ticker: string; days: Day[]; payouts_known: boolean };
+
+/** what the page of a fund does differently */
+export type FundSimulation = {
+  fetchOther: (ticker: string) => Promise<Simulated>;
+  /** what a unit pays now, each month */
+  paying: number | null;
+};
+
 /** what an amount put in the stock years ago, and some more every month, would be now, next to other places it could have gone */
-export function Simulator({ stock }: { stock: Stock }) {
+export function Simulator({ stock, fund }: { stock: Simulated; fund?: FundSimulation }) {
   const [text, setText] = useState("10.000,00");
-  const [monthlyText, setMonthlyText] = useState("0,00");
-  const [span, setSpan] = useState<Span>("10");
+  const [monthlyText, setMonthlyText] = useState(fund ? "500,00" : "0,00");
+  const [span, setSpan] = useState<Span>(fund ? "5" : "10");
   const [reinvests, setReinvests] = useState(true);
   const [sellsRights, setSellsRights] = useState(true);
   const [real, setReal] = useState(false);
   const [corrects, setCorrects] = useState(false);
-  const [compared, setCompared] = useState<Index[]>(["ibovespa", "cdi"]);
-  const [added, setAdded] = useState<Stock[]>([]);
+  const [compared, setCompared] = useState<Index[]>(fund ? ["cdi"] : ["ibovespa", "cdi"]);
+  const [added, setAdded] = useState<Simulated[]>([]);
   const [failed, setFailed] = useState(false);
 
   const typed = parseDecimal(text, 2, LIMIT);
@@ -115,6 +125,17 @@ export function Simulator({ stock }: { stock: Stock }) {
     values: own,
   };
 
+  const units = own[own.length - 1] / last.price;
+  // what is not put back in stays as money, and buys nothing more
+  const held = reinvests ? units : flows.reduce((sum, flow, index) => sum + flow / days[index].price, 0);
+  const received = real
+    ? incomeOf(days, own, flows, reinvests).reduce(
+        (sum, paid, index) => sum + (paid * last.ipca) / days[index].ipca,
+        0,
+      )
+    : incomeOf(days, own, flows, reinvests).reduce((sum, paid) => sum + paid, 0);
+  const asset = fund ? "cota" : "ação";
+
   const showsPut = monthly > 0 || real;
   const put: LineSeries = {
     label: "Total investido",
@@ -129,7 +150,7 @@ export function Simulator({ stock }: { stock: Stock }) {
     setFailed(false);
     if (ticker === stock.ticker || added.some((other) => other.ticker === ticker)) return;
     try {
-      const other = await fetchStock(ticker);
+      const other = await (fund?.fetchOther ?? fetchStock)(ticker);
       if (other.days.length > 1) setAdded((added) => [...added, other]);
     } catch {
       setFailed(true);
@@ -151,7 +172,7 @@ export function Simulator({ stock }: { stock: Stock }) {
           />
           <Field
             label="Aporte por mês"
-            hint="O que entra no primeiro pregão de cada mês seguinte, na ação e em cada comparação"
+            hint="O que entra no primeiro pregão de cada mês seguinte, na própria aplicação e em cada comparação"
             prefix="R$"
             inputMode="decimal"
             value={monthlyText}
@@ -160,7 +181,7 @@ export function Simulator({ stock }: { stock: Stock }) {
           />
           <Choices
             legend="Período"
-            hint="Há quanto tempo a simulação começa, ou desde quando a ação e as comparações têm preço"
+            hint="Há quanto tempo a simulação começa, ou desde quando tudo o que é comparado tem preço"
             showLegend
             options={spans}
             value={span}
@@ -169,14 +190,14 @@ export function Simulator({ stock }: { stock: Stock }) {
           <Switch
             label="Reinvestir proventos"
             hint={hintOf(
-              "Cada provento compra mais da própria ação no dia em que ela fica ex. Desligado, o dinheiro é só somado, sem render",
-              !stock.payouts_known && "Os proventos desta ação ainda não foram carregados",
+              `Cada provento compra mais da própria ${asset} no dia em que ela fica ex. Desligado, o dinheiro é só somado, sem render`,
+              !stock.payouts_known && "Os proventos ainda não foram carregados",
             )}
             checked={reinvests && stock.payouts_known}
             disabled={!stock.payouts_known}
             onChange={setReinvests}
           />
-          <Switch
+          {!fund && <Switch
             label="Vender subscrições"
             hint={hintOf(
               "Vende o direito de comprar ações novas, que perderia o valor se não fosse usado, e trata o dinheiro como um provento",
@@ -185,7 +206,7 @@ export function Simulator({ stock }: { stock: Stock }) {
             checked={sellsRights && hasRights}
             disabled={!hasRights}
             onChange={setSellsRights}
-          />
+          />}
           <Switch
             label="Descontar inflação"
             hint="Mostra tudo em dinheiro de hoje, corrigido pelo IPCA, e só o retorno acima da inflação"
@@ -244,11 +265,11 @@ export function Simulator({ stock }: { stock: Stock }) {
                   <XIcon size={10} weight="bold" className="text-secondary" />
                 </button>
               ))}
-              {added.length < others.length && <AddStock onPick={add} />}
+              {added.length < others.length && <AddStock kind={fund ? "fii" : "stock"} onPick={add} />}
             </div>
             {failed && (
               <p role="alert" className="text-caption text-secondary">
-                Não foi possível carregar a ação
+                Não foi possível carregar este ativo
               </p>
             )}
           </div>
@@ -282,6 +303,24 @@ export function Simulator({ stock }: { stock: Stock }) {
                 </div>
               );
             })}
+            {fund && amount + monthly > 0 && (
+              <>
+                <div>
+                  <dt className="text-caption text-secondary">Rendimentos</dt>
+                  <dd className="text-number">R$ {formatWholeReais(received)}</dd>
+                </div>
+                {fund.paying !== null && (
+                  <div>
+                    <dt className="text-caption text-secondary">Renda por mês no fim</dt>
+                    <dd className="text-number">R$ {formatWholeReais(held * fund.paying)}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt className="text-caption text-secondary">Cotas</dt>
+                  <dd className="text-number">{formatWholeReais(Math.floor(held))}</dd>
+                </div>
+              </>
+            )}
           </dl>
           <Lines
             id={span}
@@ -327,6 +366,16 @@ function grown(flows: number[], levels: number[], paid?: number[]) {
     if (paid && index > 0) cash += units * (paid[index] - paid[index - 1]);
     units += flow / levels[index];
     return units * levels[index] + cash;
+  });
+}
+
+/** what the units held on each day were paid, given what they were `worth` with it put back in */
+function incomeOf(days: Day[], worth: number[], flows: number[], reinvests: boolean) {
+  let units = 0;
+  return days.map(({ price, paid }, index) => {
+    const income = index > 0 ? units * (paid - days[index - 1].paid) : 0;
+    units = reinvests ? worth[index] / price : units + flows[index] / price;
+    return income;
   });
 }
 

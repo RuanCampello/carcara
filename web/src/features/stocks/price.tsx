@@ -123,7 +123,7 @@ export function Price({
 type Mark = { index: number; side: Trade["side"]; price: number; quantity: number };
 
 /** one for the purchases and one for the sales of each point, at their average price in the shares of today */
-function marksOn(days: Day[], trades: Trade[], splits: Stock["splits"]): Mark[] {
+export function marksOn(days: Day[], trades: Trade[], splits: Stock["splits"]): Mark[] {
   const became = (trade: Trade) =>
     splits
       .filter(({ ex_date }) => ex_date > trade.traded_on)

@@ -8,6 +8,8 @@ export type BarSeries = {
   colour: string;
   /** of the last bar, when it is of now and not of a year */
   now?: string;
+  /** of the tallest bar */
+  highest?: string;
   values: (number | null)[];
 };
 
@@ -15,6 +17,7 @@ export type BarSeries = {
 export function Bars({
   label,
   periods,
+  axis = periods,
   series,
   format,
   formatTick = format,
@@ -24,6 +27,8 @@ export function Bars({
 }: {
   label: string;
   periods: string[];
+  /** what is written below the bars, when it is not the name of each period */
+  axis?: string[];
   series: BarSeries[];
   format: (value: number) => string;
   formatTick?: (tick: number) => string;
@@ -65,7 +70,8 @@ export function Bars({
                 .join(", ")}
             </span>
             <div className="absolute inset-x-[12%] inset-y-0 flex gap-0.5">
-              {series.map(({ label, colour, now, values }) => {
+              {series.map((one) => {
+                const { label, values } = one;
                 const value = values[index];
                 if (value === null) return <span key={label} className="flex-1" />;
                 const height = Math.abs(y(value) - zero);
@@ -77,7 +83,7 @@ export function Bars({
                         height: `${height}%`,
                         ...appearsAfter(index),
                       }}
-                      className={`absolute inset-x-0 min-h-px rounded-3 transition-opacity group-data-dimmed/period:opacity-40 motion-safe:animate-rise motion-safe:[animation-delay:var(--delay)] ${index === periods.length - 1 && now ? now : colour}`}
+                      className={`absolute inset-x-0 min-h-px rounded-3 transition-opacity group-data-dimmed/period:opacity-40 motion-safe:animate-rise motion-safe:[animation-delay:var(--delay)] ${colourOf(one, index)}`}
                     />
                     {written && value > 0 && (
                       <span
@@ -92,7 +98,7 @@ export function Bars({
               })}
             </div>
             <span className="absolute inset-x-0 top-full pt-2 text-center whitespace-nowrap text-secondary max-sm:group-even/period:hidden">
-              {period}
+              {axis[index]}
             </span>
           </li>
         ))}
@@ -109,13 +115,9 @@ export function Bars({
           start={hovered * width}
           end={(hovered + 1) * width}
         >
-          {series.map(({ label, colour, now, values }) => (
-            <TooltipRow
-              key={label}
-              colour={hovered === periods.length - 1 && now ? now : colour}
-              label={label}
-            >
-              {show(values[hovered], format)}
+          {series.map((one) => (
+            <TooltipRow key={one.label} colour={colourOf(one, hovered)} label={one.label}>
+              {show(one.values[hovered], format)}
             </TooltipRow>
           ))}
           {average != null && <TooltipRow label="Média">{format(average)}</TooltipRow>}
@@ -123,6 +125,12 @@ export function Bars({
       )}
     </div>
   );
+}
+
+function colourOf({ colour, now, highest, values }: BarSeries, index: number) {
+  if (now && index === values.length - 1) return now;
+  const most = Math.max(...values.map((value) => value ?? -Infinity));
+  return highest && values.indexOf(most) === index ? highest : colour;
 }
 
 function show(value: number | null, format: (value: number) => string) {

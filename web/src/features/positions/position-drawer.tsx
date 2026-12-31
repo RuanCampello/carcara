@@ -17,6 +17,7 @@ import { sharpeOf, volatilityOf } from "@/features/analysis/risk";
 import { kindLabels, sumNet, toPayment } from "@/features/income/income";
 import type { Scores } from "@/features/scores/api";
 import { ScoreBlocks } from "@/features/scores/score-blocks";
+import { pageOf } from "@/features/stocks/stock-search";
 import { eventLabels } from "@/features/transactions/corporate-event";
 import { KindIcon, type Kind } from "@/features/transactions/kind-icon";
 import { sideLabels, tradeTotal } from "@/features/transactions/trade";
@@ -72,6 +73,8 @@ export function PositionDrawer({
 }
 
 function Heading({ position, subclass, category }: Detailed) {
+  const page = pageOf({ class: subclass.class, ticker: position.label });
+
   return (
     <>
       <p className="flex items-center gap-2 text-caption text-secondary">
@@ -81,8 +84,8 @@ function Heading({ position, subclass, category }: Detailed) {
           : `${category.label}, ${subclass.label}`}
       </p>
       <h2 className="truncate pt-1 text-title">
-        {subclass.class === "stock" && position.id > 0 ? (
-          <Link to={`/stocks/${position.label}`} className="hover:underline">
+        {page && position.id > 0 ? (
+          <Link to={page} className="hover:underline">
             {position.label}
           </Link>
         ) : (
@@ -105,6 +108,7 @@ function Details({
   const { id, value, cost, change, share, ideal, quantity, averagePrice, lastPrice, pricedOn, score } =
     position;
   const [details, retry] = useDetails(id, known);
+  const page = pageOf({ class: subclass.class, ticker: position.label });
   const loading = details === "loading";
   const loaded = typeof details === "object" ? details : null;
   const payments = loaded?.income.map(toPayment) ?? [];
@@ -280,13 +284,13 @@ function Details({
         </Section>
       )}
 
-      {subclass.class === "stock" && id > 0 && (
+      {page && id > 0 && (
         <div>
           <Link
-            to={`/stocks/${position.label}`}
+            to={page}
             className="flex h-9 items-center justify-center gap-1.5 rounded-6 border border-strong font-semibold transition-colors hover:bg-raised"
           >
-            Ver página da ação
+            {subclass.class === "fii" ? "Ver página do FII" : "Ver página da ação"}
             <CaretRightIcon size={12} weight="bold" />
           </Link>
         </div>

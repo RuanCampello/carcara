@@ -4,9 +4,24 @@ import { useNavigate } from "react-router";
 import { fieldBox } from "@/components/fields";
 import { Popup, usePopup } from "@/components/popup";
 import { searchAssets, type FoundAsset } from "@/features/transactions/api";
+import type { Asset } from "@/features/positions/api";
 import { formatReais } from "@/lib/format";
 
-/** in the header, opens the page of a stock */
+type Kind = "stock" | "fii";
+
+const kinds = {
+  stock: { search: "Buscar ação", none: "Nenhuma ação encontrada", add: "Ação" },
+  fii: { search: "Buscar FII", none: "Nenhum FII encontrado", add: "FII" },
+  both: { search: "Buscar ação ou FII", none: "Nada encontrado", add: "" },
+};
+
+/** the page of a stock or of a fund, null for what has none */
+export function pageOf({ class: assetClass, ticker }: Pick<Asset, "class" | "ticker">) {
+  if (assetClass === "stock") return `/stocks/${ticker}`;
+  return assetClass === "fii" ? `/funds/${ticker}` : null;
+}
+
+/** in the header, opens the page of a stock or of a fund */
 export function HeaderSearch() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -23,21 +38,23 @@ export function HeaderSearch() {
         id="stock"
         open={open}
         listClassName="absolute inset-x-0 top-full z-30 mt-1.5 max-sm:fixed max-sm:inset-x-4 max-sm:top-12 rounded-10 border border-strong bg-raised p-1 shadow-xl shadow-black/40 motion-safe:animate-unfold"
-        onPick={(ticker) => {
+        onPick={(asset) => {
           setOpen(false);
           if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-          navigate(`/stocks/${ticker}`);
+          navigate(pageOf(asset)!);
         }}
       />
     </div>
   );
 }
 
-/** a button that opens a search for one more stock */
+/** a button that opens a search for one more stock or fund */
 export function AddStock({
-  label = "Ação",
+  kind = "stock",
+  label = kinds[kind].add,
   onPick,
 }: {
+  kind?: Kind;
   label?: string;
   onPick: (ticker: string) => void;
 }) {
@@ -58,10 +75,11 @@ export function AddStock({
           id={`${popup.id}-stock`}
           open={open}
           autoFocus
+          kind={kind}
           listClassName="pt-1.5"
-          onPick={(ticker) => {
+          onPick={({ ticker }) => {
             close();
-            onPick(ticker);
+            onPick(ticker!);
           }}
         />
       </Popup>
@@ -73,14 +91,17 @@ function Search({
   id,
   open,
   autoFocus,
+  kind,
   listClassName,
   onPick,
 }: {
   id: string;
   open: boolean;
   autoFocus?: boolean;
+  /** both when it is left out */
+  kind?: Kind;
   listClassName: string;
-  onPick: (ticker: string) => void;
+  onPick: (asset: FoundAsset) => void;
 }) {
   const [typed, setTyped] = useState("");
   /** null when they could not be loaded */
@@ -88,6 +109,7 @@ function Search({
   const [searched, setSearched] = useState("");
   const [active, setActive] = useState(0);
   const query = typed.trim();
+  const words = kinds[kind ?? "both"];
 
   useEffect(() => {
     if (query === "") return;
@@ -99,19 +121,19 @@ function Search({
       setActive(0);
     };
     const timer = setTimeout(() => {
-      searchAssets(query, "stock", controller.signal).then(show, () => show(null));
+      find(query, kind, controller.signal).then(show, () => show(null));
     }, 120);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, kind]);
 
   const pick = (asset: FoundAsset | undefined) => {
     if (!asset?.ticker) return;
     setTyped("");
     setSearched("");
-    onPick(asset.ticker);
+    onPick(asset);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     const count = found?.length ?? 0;
@@ -130,14 +152,14 @@ function Search({
         <MagnifyingGlassIcon size={18} className="shrink-0 text-secondary" />
         <input
           role="combobox"
-          aria-label="Buscar ação"
+          aria-label={words.search}
           aria-expanded={shown}
           aria-controls={`${id}-results`}
           aria-activedescendant={shown && found?.[active] ? `${id}-${found[active].id}` : undefined}
           autoComplete="off"
           autoFocus={autoFocus}
           spellCheck={false}
-          placeholder="Buscar ação"
+          placeholder={words.search}
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
           onKeyDown={onKeyDown}
@@ -148,7 +170,7 @@ function Search({
         <div
           id={`${id}-results`}
           role="listbox"
-          aria-label="Ações"
+          aria-label="Resultados"
           // keeps the focus in the input
           onMouseDown={(event) => event.preventDefault()}
           className={listClassName}
@@ -174,11 +196,23 @@ function Search({
           ))}
           {!found?.length && (
             <p className="px-2.5 py-2 text-secondary">
-              {found ? "Nenhuma ação encontrada" : "Não foi possível buscar as ações"}
+              {found ? words.none : "Não foi possível buscar"}
             </p>
           )}
         </div>
       )}
     </>
   );
+}
+
+/** of both kinds, first the one with the best match */
+async function find(query: string, kind: Kind | undefined, signal: AbortSignal) {
+  if (kind) return searchAssets(query, kind, signal);
+  const [stocks, funds] = await Promise.all([
+    searchAssets(query, "stock", signal),
+    searchAssets(query, "fii", signal),
+  ]);
+  const typed = query.toUpperCase();
+  const starts = (found: FoundAsset[]) => found.some(({ ticker }) => ticker?.startsWith(typed));
+  return starts(funds) && !starts(stocks) ? [...funds, ...stocks] : [...stocks, ...funds];
 }

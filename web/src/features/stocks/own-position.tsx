@@ -12,7 +12,7 @@ import {
   formatReais,
   formatShortDate,
 } from "@/lib/format";
-import type { Stock } from "./api";
+import type { Day, Stock } from "./api";
 import { Card, Fact } from "./card";
 
 /** what the user has of the stock, or a way to register the first purchase */
@@ -28,43 +28,21 @@ export function OwnPosition({
   /** whether it was ever bought */
   traded: boolean;
 }) {
-  const [adding, setAdding] = useState(false);
   const { id, ticker, name, days, periods } = stock;
   const last = days[days.length - 1];
   const today = localToday();
   const received = sumNet(payments.filter(({ pay_date }) => pay_date && pay_date <= today));
   const coming = payments.filter(({ pay_date }) => pay_date && pay_date > today);
   const next = coming.map(({ pay_date }) => pay_date!).sort()[0];
-  const asset: Asset = { id, ticker, name, class: "stock", product: null };
 
   if (!holding || Number(holding.quantity) === 0) {
     return (
-      <Card title="Sua posição" className="self-start xl:col-span-4">
-        <p className="text-secondary">
-          {traded ? "Você não tem mais esta ação" : "Nenhuma compra registrada"}
-        </p>
-        {traded && payments.length > 0 && (
-          <dl>
-            <Fact label="Proventos recebidos">
-              <Money>{formatReais(received)}</Money>
-            </Fact>
-          </dl>
-        )}
-        <button
-          type="button"
-          onClick={() => setAdding(true)}
-          className="flex h-9 cursor-pointer items-center justify-center gap-2 rounded-6 bg-accent font-semibold text-on-accent"
-        >
-          <PlusIcon size={16} weight="bold" />
-          Lançamento
-        </button>
-        {adding && (
-          <TransactionDialog
-            asset={{ ...asset, last_close: last ? { price: String(last.price), on: last.on } : null }}
-            onClose={() => setAdding(false)}
-          />
-        )}
-      </Card>
+      <NoPosition
+        asset={{ id, ticker, name, class: "stock", product: null }}
+        last={last}
+        text={traded ? "Você não tem mais esta ação" : "Nenhuma compra registrada"}
+        received={traded && payments.length > 0 ? received : null}
+      />
     );
   }
 
@@ -107,6 +85,49 @@ export function OwnPosition({
           </Fact>
         )}
       </dl>
+    </Card>
+  );
+}
+
+/** in place of the position in what the user does not have */
+export function NoPosition({
+  asset,
+  last,
+  text,
+  received,
+}: {
+  asset: Asset;
+  last: Day | undefined;
+  text: string;
+  /** null when it never paid the user */
+  received: number | null;
+}) {
+  const [adding, setAdding] = useState(false);
+
+  return (
+    <Card title="Sua posição" className="self-start xl:col-span-4">
+      <p className="text-secondary">{text}</p>
+      {received !== null && (
+        <dl>
+          <Fact label="Proventos recebidos">
+            <Money>{formatReais(received)}</Money>
+          </Fact>
+        </dl>
+      )}
+      <button
+        type="button"
+        onClick={() => setAdding(true)}
+        className="flex h-9 cursor-pointer items-center justify-center gap-2 rounded-6 bg-accent font-semibold text-on-accent"
+      >
+        <PlusIcon size={16} weight="bold" />
+        Lançamento
+      </button>
+      {adding && (
+        <TransactionDialog
+          asset={{ ...asset, last_close: last ? { price: String(last.price), on: last.on } : null }}
+          onClose={() => setAdding(false)}
+        />
+      )}
     </Card>
   );
 }

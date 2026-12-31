@@ -336,7 +336,7 @@ function Comparison({
   );
 }
 
-const selectClass = "h-7 gap-1.5 pl-1.5 text-caption";
+export const selectClass = "h-7 gap-1.5 pl-1.5 text-caption";
 
 function AxisSelect({
   label,
@@ -360,7 +360,7 @@ function AxisSelect({
   );
 }
 
-function Labelled({ label, children }: { label: string; children: ReactNode }) {
+export function Labelled({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-center rounded-6 border border-strong px-2.5 text-caption text-secondary transition-colors hover:bg-raised [&_button]:text-primary">
       {label}
@@ -375,19 +375,19 @@ function formatValue(key: IndicatorKey, value: number | null) {
 }
 
 /** tells apart what is so far from the others that it would squeeze them all into a corner */
-function usualOf(values: number[]) {
+export function usualOf(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b);
   const [low, high] = [sorted[sorted.length >> 2], sorted[(sorted.length * 3) >> 2]];
   const reach = (high - low) * 2 || Math.abs(high) || 1;
   return (value: number) => sorted.length < 4 || (value >= low - reach && value <= high + reach);
 }
 
-type Bubble = { peer: Peer; x: number; y: number; width: number };
+export type Bubble<Named = { ticker: string }> = { peer: Named; x: number; y: number; width: number };
 
 /** names as many as fit without covering anything, the current one and the largest first */
-function withLabels(bubbles: Bubble[], ticker: string) {
+export function withLabels<Named extends { ticker: string }>(bubbles: Bubble<Named>[], ticker: string) {
   const taken: { from: number; to: number; y: number; reach: number }[] = [];
-  const isFree = (from: number, to: number, y: number, of: Bubble) =>
+  const isFree = (from: number, to: number, y: number, of: Bubble<Named>) =>
     [
       ...taken,
       ...bubbles
@@ -423,7 +423,7 @@ function withLabels(bubbles: Bubble[], ticker: string) {
 }
 
 /** the bubble under the pointer, or the nearest one within reach */
-function closest<T extends Bubble>(event: PointerEvent<HTMLElement>, bubbles: T[]) {
+export function closest<T extends Pick<Bubble, "x" | "y" | "width">>(event: PointerEvent<HTMLElement>, bubbles: T[]) {
   const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
   const distances = bubbles.map((bubble) => {
     const across = event.clientX - left - (bubble.x / 100) * width;

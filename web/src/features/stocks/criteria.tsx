@@ -4,11 +4,14 @@ import { formatFactor, formatRoundReais, formatWholeShare } from "@/lib/format";
 import type { Period, Stock } from "./api";
 import { Card } from "./card";
 
-type Criterion = { label: string; met: boolean; value: string };
+export type Criterion = { label: string; met: boolean; value: string };
 
 /** what buy and hold investors usually look for, leaving out what is not known */
 export function Criteria({ stock }: { stock: Stock }) {
-  const criteria = criteriaOf(stock);
+  return <CriteriaCard criteria={criteriaOf(stock)} />;
+}
+
+export function CriteriaCard({ criteria }: { criteria: Criterion[] }) {
   const met = criteria.filter(({ met }) => met).length;
 
   return (

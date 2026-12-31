@@ -66,7 +66,7 @@ const stock = (
 
 /** the outline of a screen that is still loading */
 export function ScreenSkeleton({ path }: { path: string }) {
-  const ticker = path.match(/^\/stocks\/([^/]+)/)?.[1];
+  const ticker = path.match(/^\/(?:stocks|funds)\/([^/]+)/)?.[1];
   const screen = ticker ? { title: ticker, body: stock } : screens[path];
   if (!screen) return null;
 
