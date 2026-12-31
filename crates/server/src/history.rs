@@ -32,6 +32,8 @@ pub enum DownloadError {
     Io(#[from] io::Error),
     #[error("the answer was empty, as B3's are when it fails or does not list what was asked")]
     Empty,
+    #[error("b3 is down for maintenance")]
+    Maintenance,
     #[error("the answer was not json: {0}")]
     NotJson(#[from] serde_json::Error),
 }
@@ -156,6 +158,10 @@ impl DownloadError {
     pub fn is_not_found(&self) -> bool {
         matches!(self, Self::Http(error) if error.status() == Some(StatusCode::NOT_FOUND))
     }
+
+    pub const fn is_maintenance(&self) -> bool {
+        matches!(self, Self::Maintenance)
+    }
 }
 
 pub fn today() -> NaiveDate {
@@ -203,7 +209,9 @@ pub async fn with_retries<T>(
     let mut attempt = 1;
     loop {
         match download().await {
-            Err(source) if attempt < ATTEMPTS && !source.is_not_found() => {
+            Err(source)
+                if attempt < ATTEMPTS && !source.is_not_found() && !source.is_maintenance() =>
+            {
                 time::sleep(Duration::from_secs(2 * u64::from(attempt))).await;
                 attempt += 1;
             },

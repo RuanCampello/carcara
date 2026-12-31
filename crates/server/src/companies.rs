@@ -269,6 +269,7 @@ async fn classify(pool: &PgPool, client: &Client) -> Result<(), Error> {
                 .execute(pool)
                 .await?;
             },
+            Err(error @ Error::List(DownloadError::Maintenance)) => return Err(error),
             Err(error) => {
                 eprintln!("{code}: {error}, skipped");
                 unclassified += 1;

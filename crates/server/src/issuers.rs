@@ -39,6 +39,8 @@ pub enum Error {
     Bonuses(#[from] bonuses::Error),
     #[error("could not check {0} issuers")]
     Unchecked(usize),
+    #[error("could not check {0} issuers, as b3 is down for maintenance")]
+    Maintenance(usize),
 }
 
 /// why one issuer was not checked
@@ -132,6 +134,7 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     let client = history::client();
     let mut unchecked = due.len();
     let mut in_a_row = 0;
+    let mut is_down = false;
     let started = Instant::now();
 
     let mut checks = stream::iter(due)
@@ -153,19 +156,20 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
             Err(error) => {
                 eprintln!("{code}: {error}, skipped");
                 in_a_row += 1;
+                is_down = matches!(&error, CheckError::Download(source) if source.is_maintenance());
             },
         }
-        if in_a_row == PATIENCE {
+        if is_down || in_a_row == PATIENCE {
             break;
         }
     }
     drop(checks);
     bonuses::update(pool, &client, directory).await?;
 
-    if unchecked > 0 {
-        Err(Error::Unchecked(unchecked))
-    } else {
-        Ok(())
+    match unchecked {
+        0 => Ok(()),
+        _ if is_down => Err(Error::Maintenance(unchecked)),
+        _ => Err(Error::Unchecked(unchecked)),
     }
 }
 
