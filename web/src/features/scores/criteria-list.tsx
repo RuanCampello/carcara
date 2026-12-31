@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRevalidator } from "react-router";
 import type { AssetClass } from "@/features/positions/api";
 import { createCriteria, type Criterion } from "./api";
@@ -16,9 +16,20 @@ export function CriteriaList({
   active: number | null;
 }) {
   const [editing, setEditing] = useState<Criterion | "new" | null>(null);
+  const list = useRef<HTMLOListElement>(null);
+
+  useEffect(() => {
+    const row = list.current?.querySelector<HTMLElement>("[data-active]");
+    if (!list.current || !row) return;
+    // unlike `scrollIntoView`, leaves the page where it is
+    const above = row.getBoundingClientRect().top - list.current.getBoundingClientRect().top;
+    const below = above + row.offsetHeight - list.current.clientHeight;
+    if (above < 0) list.current.scrollTop += above;
+    else if (below > 0) list.current.scrollTop += below;
+  }, [active]);
 
   return (
-    <section className="flex shrink-0 lg:w-86 flex-col rounded-10 border border-default bg-card p-5">
+    <section className="flex max-h-120 shrink-0 lg:max-h-[calc(100dvh-11.5rem)] lg:w-86 flex-col rounded-10 border border-default bg-card p-5">
       <header className="flex items-center justify-between pb-4">
         <h2 className="text-section">Seus critérios</h2>
         <button
@@ -32,7 +43,10 @@ export function CriteriaList({
       {criteria.length === 0 ? (
         <Empty assetClass={assetClass} />
       ) : (
-        <ol>
+        <ol
+          ref={list}
+          className="-mx-2 min-h-0 overflow-y-auto overscroll-contain px-2 scheme-dark [scrollbar-width:thin]"
+        >
           {criteria.map((criterion, index) => (
             <li key={criterion.id} className="border-t border-default">
               <button
