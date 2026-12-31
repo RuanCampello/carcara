@@ -1,5 +1,8 @@
 use super::{Api, Error, Result, fixed_income, income, revenues};
-use crate::{bonuses, history::today};
+use crate::{
+    bonuses,
+    history::{LIQUIDITY, today},
+};
 use axum::{
     Json,
     extract::{Path, Query},
@@ -84,7 +87,7 @@ struct Document {
 }
 
 /// what was given other than income to who held a unit on a day, restated
-struct Given {
+pub struct Given {
     record_date: NaiveDate,
     /// whether it is the right to buy new shares, and not money or shares
     is_right: bool,
@@ -93,16 +96,16 @@ struct Given {
 
 /// restated, like every price, as if later splits and bonuses had already happened
 #[derive(Clone, Serialize)]
-struct Paid {
-    record_date: NaiveDate,
-    pay_date: Option<NaiveDate>,
-    is_jcp: bool,
-    per_unit: f64,
+pub struct Paid {
+    pub record_date: NaiveDate,
+    pub pay_date: Option<NaiveDate>,
+    pub is_jcp: bool,
+    pub per_unit: f64,
 }
 
 /// one day, or the last of a week and the first of a month when it is more than a year ago
 #[derive(Serialize)]
-struct Day {
+pub struct Day {
     on: NaiveDate,
     price: f64,
     /// what one real became since the first day, with all it paid and gave put back in, after taxes
@@ -247,9 +250,9 @@ struct Listing {
 
 /// a unit became `ratio` units on this day
 #[derive(Clone, Copy, Serialize)]
-struct Split {
-    ex_date: NaiveDate,
-    ratio: f64,
+pub struct Split {
+    pub ex_date: NaiveDate,
+    pub ratio: f64,
 }
 
 #[derive(sqlx::FromRow)]
@@ -275,8 +278,6 @@ struct StatementRow {
     preferred_shares: Option<f64>,
 }
 
-/// over how long the traded volume is averaged
-const LIQUIDITY: TimeDelta = TimeDelta::days(60);
 /// how many quarters are looked back on
 const TRAILING: usize = 8;
 const MOST_COMPARED: usize = 12;
@@ -540,7 +541,7 @@ async fn load(
 }
 
 /// how many units one of them became after a day
-fn ratio_after(splits: &[Split], on: NaiveDate) -> f64 {
+pub fn ratio_after(splits: &[Split], on: NaiveDate) -> f64 {
     splits
         .iter()
         .filter(|split| split.ex_date > on)
@@ -864,7 +865,7 @@ impl About {
 }
 
 /// the earliest first
-async fn given(
+pub async fn given(
     connection: &mut PgConnection,
     asset_id: i64,
     splits: &[Split],
@@ -891,7 +892,7 @@ async fn given(
         .collect())
 }
 
-async fn days(
+pub async fn days(
     connection: &mut PgConnection,
     asset_id: i64,
     splits: &[Split],
@@ -973,7 +974,7 @@ async fn days(
     Ok(thinned(days, today() - Months::new(12)))
 }
 
-/// only the last day of each week and the first of each month before `since`
+/// only the last day of each week and year and the first of each month before `since`
 fn thinned(mut days: Vec<Day>, since: NaiveDate) -> Vec<Day> {
     let dates: Vec<_> = days.iter().map(|day| day.on).collect();
     let mut index = 0_usize;
@@ -983,7 +984,8 @@ fn thinned(mut days: Vec<Day>, since: NaiveDate) -> Vec<Day> {
         index += 1;
         let starts_month = before.is_none_or(|before| before.with_day(1) != on.with_day(1));
         let ends_week = next.is_none_or(|next| next.iso_week() != on.iso_week());
-        on >= since || starts_month || ends_week
+        let ends_year = next.is_none_or(|next| next.year() != on.year());
+        on >= since || starts_month || ends_week || ends_year
     });
     days
 }

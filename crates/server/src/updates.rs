@@ -1,4 +1,7 @@
-use crate::{companies, crypto, fund_payouts, history, indices, issuers, renames, treasury};
+use crate::{
+    companies, crypto, fund_payouts, fund_reports, funds, history, indices, issuers, renames,
+    treasury,
+};
 use sqlx::PgPool;
 use std::{convert::Infallible, fmt::Display, path::Path, time::Duration};
 use tokio::{sync::Notify, time};
@@ -31,8 +34,10 @@ pub async fn run(pool: &PgPool) -> bool {
     let treasury = succeeded("tesouro", treasury::update(pool, Path::new(TREASURY)).await);
     let coins = succeeded("crypto", crypto::update(pool).await);
     let companies = succeeded("companies", companies::update(pool, Path::new(CVM)).await);
+    let funds = succeeded("funds", funds::update(pool, Path::new(CVM)).await);
     let issuers = succeeded("issuers", issuers::update(pool, Path::new(CVM)).await);
-    let funds = succeeded("funds", fund_payouts::update(pool, Path::new(CVM)).await);
+    let reports = succeeded("fund reports", fund_reports::update(pool, Path::new(CVM)).await);
+    let payouts = succeeded("fund payouts", fund_payouts::update(pool, Path::new(CVM)).await);
 
     quotes
         && renames
@@ -44,6 +49,8 @@ pub async fn run(pool: &PgPool) -> bool {
         && companies
         && issuers
         && funds
+        && reports
+        && payouts
 }
 
 fn succeeded<E: Display>(job: &str, result: Result<(), E>) -> bool {

@@ -75,7 +75,7 @@ const AT_ONCE: usize = 4;
 const MISSED_ALLOTMENTS: &str = include_str!("missed_allotments.csv");
 
 /// stores the splits, bonuses and payouts of every issuer of something that has been traded, at most once a day,
-/// then those of every other company each week
+/// then those of every other company and fund each week
 /// then what the companies declared the bonuses to be worth, keeping CVM's files in `directory`
 pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     let mut due: Vec<Issuer> = sqlx::query_as(
@@ -107,6 +107,19 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
         left join issuer using (code)
         where not is_traded
             and (wants_old_payouts or coalesce(checked_at < now() - interval '7 days', true))
+        union all
+        select code, false, false
+        from (
+            select fund.code, bool_or(asset.id in (select asset_id from trade)) as is_traded
+            from fund
+            join asset on left(ticker, 4) = fund.code and user_id is null and class = 'fii'
+            where exists (
+                select from quote where asset_id = asset.id and quoted_on > current_date - 30
+            )
+            group by fund.code
+        ) listed
+        left join issuer using (code)
+        where not is_traded and coalesce(checked_at < now() - interval '7 days', true)
         order by code",
     )
     .fetch_all(pool)

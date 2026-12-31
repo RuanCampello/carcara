@@ -52,6 +52,8 @@ const SOURCE: &str = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist";
 const FIRST_YEAR_IN_REAIS: i32 = 1994;
 /// a longer gap is filled with the files of whole years, as it takes fewer of them
 const LONGEST_GAP: TimeDelta = TimeDelta::days(30);
+/// the last days that tell how much of an asset is traded
+pub const LIQUIDITY: TimeDelta = TimeDelta::days(60);
 const PARALLEL_DOWNLOADS: usize = 3;
 const ATTEMPTS: u32 = 5;
 
@@ -94,10 +96,14 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
             latest_quote(pool).await?.expect("loading whole years leaves quotes")
         },
     };
+    let since = match first_without_volume(pool, today).await? {
+        Some(day) => latest.min(day - TimeDelta::days(1)),
+        None => latest,
+    };
     fs::create_dir_all(directory).await?;
     let client = client();
 
-    for day in weekdays_after(latest, today) {
+    for day in weekdays_after(since, today) {
         let name = format!("COTAHIST_D{}.ZIP", day.format("%d%m%Y"));
         let url = format!("{SOURCE}/{name}");
         let file = directory.join(name);
@@ -124,6 +130,24 @@ async fn latest_quote(pool: &PgPool) -> sqlx::Result<Option<NaiveDate>> {
         join asset on asset.id = asset_id
         where user_id is null and ticker is not null and class <> 'crypto'",
     )
+    .fetch_one(pool)
+    .await
+}
+
+/// the volume of the funds was not kept at first, and only the last days of it matter
+async fn first_without_volume(pool: &PgPool, today: NaiveDate) -> sqlx::Result<Option<NaiveDate>> {
+    sqlx::query_scalar(
+        "select min(quoted_on)
+        from (
+            select quoted_on
+            from quote
+            join asset on asset.id = asset_id
+            where class = 'fii' and quoted_on > $1
+            group by quoted_on
+            having count(volume) = 0
+        ) day",
+    )
+    .bind(today - LIQUIDITY)
     .fetch_one(pool)
     .await
 }
@@ -245,7 +269,7 @@ async fn import(pool: &PgPool, file: PathBuf) -> Result<u64, ImportError> {
     let added = sqlx::query(
         "insert into quote (asset_id, quoted_on, close, volume)
         select coalesce(former.asset_id, asset.id), staging.quoted_on, staging.close,
-            case when staging.class = 'stock' then staging.volume end
+            case when staging.class in ('stock', 'fii') then staging.volume end
         from staging
         left join lateral (
             select asset_id from former_ticker
@@ -255,7 +279,8 @@ async fn import(pool: &PgPool, file: PathBuf) -> Result<u64, ImportError> {
         ) former on true
         left join asset on asset.ticker = staging.ticker and asset.user_id is null
         where coalesce(former.asset_id, asset.id) is not null
-        on conflict do nothing",
+        on conflict (asset_id, quoted_on) do update set volume = excluded.volume
+        where quote.volume is null and excluded.volume is not null",
     )
     .execute(&mut *transaction)
     .await?

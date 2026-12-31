@@ -5,6 +5,8 @@ mod companies;
 mod crypto;
 mod cvm;
 mod fund_payouts;
+mod fund_reports;
+mod funds;
 mod history;
 mod indices;
 mod issuers;

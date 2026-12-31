@@ -1,7 +1,8 @@
 use crate::history::{self, DownloadError};
 use carcara_importers::cvm;
-use chrono::Datelike;
+use chrono::{DateTime, Datelike, Utc};
 use reqwest::Client;
+use sqlx::PgPool;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
@@ -121,6 +122,46 @@ pub async fn blocking<T: Send + 'static>(
     task::spawn_blocking(move || read(&file).map_err(|source| Error::Read { file, source }))
         .await
         .expect("reading should not panic")
+}
+
+/// when a file on the disk was downloaded
+pub async fn modified_at(file: &Path) -> Result<DateTime<Utc>, Error> {
+    Ok(fs::metadata(file).await?.modified()?.into())
+}
+
+/// whether what is in a file is already in the database
+pub async fn is_stored(
+    pool: &PgPool,
+    name: &str,
+    modified_at: DateTime<Utc>,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        // the database keeps less of the time than the disk
+        "select exists (
+            select from report_file
+            where name = $1 and modified_at >= $2 - interval '1 second'
+        )",
+    )
+    .bind(name)
+    .bind(modified_at)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn mark(
+    connection: &mut sqlx::PgConnection,
+    name: &str,
+    modified_at: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "insert into report_file (name, modified_at) values ($1, $2)
+        on conflict (name) do update set modified_at = excluded.modified_at",
+    )
+    .bind(name)
+    .bind(modified_at)
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 impl Yearly {

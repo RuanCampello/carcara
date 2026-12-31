@@ -2,6 +2,7 @@ pub mod b3_index;
 pub mod cotahist;
 pub mod cvm;
 pub mod fund_notices;
+pub mod fund_reports;
 pub mod mercado_bitcoin;
 pub mod movement;
 pub mod negotiation;

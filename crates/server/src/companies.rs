@@ -7,7 +7,7 @@ use carcara_importers::cvm::{
     companies::{self as forms, Capital, Distribution, Document, Shareholder},
     statements::{Scope, Statement, Statements, Table},
 };
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{Datelike, NaiveDate, Utc};
 use reqwest::Client;
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -20,7 +20,6 @@ use std::{
     path::Path,
     time::Duration,
 };
-use tokio::fs;
 use zip::{ZipArchive, result::ZipError};
 
 /// one kind of report every company files with CVM
@@ -213,7 +212,7 @@ async fn list(pool: &PgPool, client: &Client) -> Result<(), Error> {
     if !found.is_empty() {
         sqlx::query("delete from report_file").execute(&mut *transaction).await?;
     }
-    mark(&mut transaction, "companies", Utc::now()).await?;
+    cvm::mark(&mut transaction, "companies", Utc::now()).await?;
     transaction.commit().await?;
     println!("companies: {} added", found.len());
 
@@ -234,22 +233,6 @@ fn punctuated(cnpj: &str) -> Option<String> {
             part(12..14)?
         ))
     })?
-}
-
-async fn mark(
-    connection: &mut sqlx::PgConnection,
-    name: &str,
-    modified_at: DateTime<Utc>,
-) -> sqlx::Result<()> {
-    sqlx::query(
-        "insert into report_file (name, modified_at) values ($1, $2)
-        on conflict (name) do update set modified_at = excluded.modified_at",
-    )
-    .bind(name)
-    .bind(modified_at)
-    .execute(connection)
-    .await?;
-    Ok(())
 }
 
 /// asks b3 the sector of each company that has none yet
@@ -335,28 +318,16 @@ impl Form {
         let Some(file) = self.file(year).download(client, directory).await? else {
             return Ok(());
         };
-        let modified_at = fs::metadata(&file).await.and_then(|file| file.modified());
-        let modified_at = DateTime::<Utc>::from(modified_at.map_err(cvm::Error::from)?);
         let name = format!("{}_{year}", self.file(year).prefix);
-        let is_stored: bool = sqlx::query_scalar(
-            // the database keeps less of the time than the disk
-            "select exists (
-                select from report_file
-                where name = $1 and modified_at >= $2 - interval '1 second'
-            )",
-        )
-        .bind(&name)
-        .bind(modified_at)
-        .fetch_one(pool)
-        .await?;
-        if is_stored {
+        let modified_at = cvm::modified_at(&file).await?;
+        if cvm::is_stored(pool, &name, modified_at).await? {
             return Ok(());
         }
 
         let contents = cvm::blocking(file, move |file| self.read(file, year)).await?;
         let mut transaction = pool.begin().await?;
         contents.store(&mut transaction).await?;
-        mark(&mut transaction, &name, modified_at).await?;
+        cvm::mark(&mut transaction, &name, modified_at).await?;
         transaction.commit().await?;
         println!("{name}: stored");
         Ok(())
@@ -526,8 +497,8 @@ impl Contents {
     }
 }
 
-/// `query` takes the rows as json, from every company of brazil, and keeps those of the listed ones
-async fn store(
+/// `query` takes the rows as json, from every company or fund of brazil, and keeps those of the listed ones
+pub async fn store(
     connection: &mut sqlx::PgConnection,
     query: &'static str,
     rows: Vec<Value>,

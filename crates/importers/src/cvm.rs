@@ -1,4 +1,6 @@
+pub mod certificates;
 pub mod companies;
+pub mod funds;
 pub mod statements;
 
 use chrono::{NaiveDate, TimeDelta};
@@ -119,18 +121,9 @@ pub fn tickers(securities: impl BufRead) -> Result<Vec<(String, String)>> {
 /// reads the code of each fund, which its ISIN has after the country, and its CNPJ from the
 /// general table of the monthly reports (`geral`)
 pub fn fund_codes(reports: impl BufRead) -> Result<Vec<(String, String)>> {
-    // the first column was renamed in 2021, when funds were split into classes
-    let mut lines = reports;
-    let mut header = Vec::new();
-    lines.read_until(b'\n', &mut header)?;
-    let cnpj = if fields(&header).any(|name| name == b"CNPJ_Fundo") {
-        "CNPJ_Fundo"
-    } else {
-        "CNPJ_Fundo_Classe"
-    };
-
+    let (cnpj, reports) = fund_column(reports)?;
     let mut codes = Vec::new();
-    each_record(header.chain(lines), [cnpj, "Codigo_ISIN"], |[cnpj, isin]| {
+    each_record(reports, [cnpj, "Codigo_ISIN"], |[cnpj, isin]| {
         let isin = isin.trim_ascii();
         if isin.len() == 12 && isin.starts_with(b"BR") {
             codes.push((text(&isin[2..6])?.to_ascii_uppercase(), text(cnpj)?.to_owned()));
@@ -139,6 +132,19 @@ pub fn fund_codes(reports: impl BufRead) -> Result<Vec<(String, String)>> {
     })?;
 
     Ok(codes)
+}
+
+/// the name of the first column, which was renamed in 2021 when funds were split into classes
+fn fund_column(mut file: impl BufRead) -> Result<(&'static str, impl BufRead)> {
+    let mut header = Vec::new();
+    file.read_until(b'\n', &mut header)?;
+    let column = if fields(&header).any(|name| name == b"CNPJ_Fundo") {
+        "CNPJ_Fundo"
+    } else {
+        "CNPJ_Fundo_Classe"
+    };
+
+    Ok((column, io::Cursor::new(header).chain(file)))
 }
 
 fn is_ticker(code: &[u8]) -> bool {
@@ -161,25 +167,47 @@ fn each_record<const N: usize>(
     columns: [&'static str; N],
     mut read: impl FnMut([&[u8]; N]) -> Option<()>,
 ) -> Result<()> {
+    each_keyed_record(file, [], columns, |[], record| read(record))
+}
+
+/// tells the columns that say what a record is about from those with its values
+fn each_keyed_record<const K: usize, const N: usize>(
+    file: impl BufRead,
+    key: [&'static str; K],
+    columns: [&'static str; N],
+    mut read: impl FnMut([&[u8]; K], [&[u8]; N]) -> Option<()>,
+) -> Result<()> {
     let mut lines = file.split(b'\n');
     let header = lines.next().transpose()?.unwrap_or_default();
-    let mut positions = [0; N];
-    for (position, column) in positions.iter_mut().zip(columns) {
-        *position = fields(&header)
-            .position(|name| name == column.as_bytes())
-            .ok_or(Error::MissingColumn(column))?;
-    }
+    let (key, columns) = (positions(&header, key)?, positions(&header, columns)?);
 
     for (index, line) in lines.enumerate() {
         let line = line?;
         let values: Vec<_> = fields(&line).collect();
-        let mut record = [&[][..]; N];
-        for (field, position) in record.iter_mut().zip(positions) {
-            *field = values.get(position).ok_or(Error::Malformed { line: index + 2 })?;
-        }
-        read(record).ok_or(Error::Malformed { line: index + 2 })?;
+        let malformed = || Error::Malformed { line: index + 2 };
+        let key = pick(&values, key).ok_or_else(malformed)?;
+        let record = pick(&values, columns).ok_or_else(malformed)?;
+        read(key, record).ok_or_else(malformed)?;
     }
     Ok(())
+}
+
+fn positions<const N: usize>(header: &[u8], columns: [&'static str; N]) -> Result<[usize; N]> {
+    let mut positions = [0; N];
+    for (position, column) in positions.iter_mut().zip(columns) {
+        *position = fields(header)
+            .position(|name| name == column.as_bytes())
+            .ok_or(Error::MissingColumn(column))?;
+    }
+    Ok(positions)
+}
+
+fn pick<'a, const N: usize>(values: &[&'a [u8]], positions: [usize; N]) -> Option<[&'a [u8]; N]> {
+    let mut picked = [&[][..]; N];
+    for (field, position) in picked.iter_mut().zip(positions) {
+        *field = values.get(position)?;
+    }
+    Some(picked)
 }
 
 fn fields(line: &[u8]) -> impl Iterator<Item = &[u8]> {

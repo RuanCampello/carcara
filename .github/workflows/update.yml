@@ -29,6 +29,8 @@ jobs:
           path: data/cvm
           key: cvm-${{ github.run_id }}
           restore-keys: cvm-
+      # reads the reports of the funds
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - run: cargo build --release --locked -p carcara-server
       # anyone can read this log, which must not tell what the users hold
       - shell: bash
@@ -36,6 +38,6 @@ jobs:
           target/release/carcara-server update 2>&1 | sed -nE '
             /^(quotes|new tickers|cdi and ipca|b3 indices|ipca numbers|tesouro|crypto|error): /p
             /^companies: [0-9]+ added$/{p;d}
-            s/^(companies|issuers|funds): .*/\1: failed/p'
+            s/^(companies|issuers|funds|fund reports|fund payouts): .*/\1: failed/p'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}

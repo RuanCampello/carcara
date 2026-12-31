@@ -7,6 +7,7 @@ mod details;
 mod export;
 mod figures;
 mod fixed_income;
+mod funds;
 mod history;
 mod imports;
 mod income;
@@ -108,6 +109,8 @@ enum Error {
     UnknownCorporateEvent(i64),
     #[error("there is no stock `{0}`")]
     UnknownStock(String),
+    #[error("there is no fund `{0}`")]
+    UnknownFund(String),
     #[error("trade {0} does not exist")]
     UnknownTrade(i64),
     #[error("there was not as much to redeem on {0}")]
@@ -157,6 +160,7 @@ pub async fn router(
         .route("/api/trades/batch", post(trades::create_all))
         .route("/api/companies", get(companies::compare))
         .route("/api/companies/{ticker}", get(companies::show))
+        .route("/api/funds/{ticker}", get(funds::show))
         .route("/api/corporate-events", get(corporate_events::list))
         .route("/api/corporate-events/{id}", put(corporate_events::update))
         .route(
@@ -228,6 +232,7 @@ impl IntoResponse for Error {
         let (status, message) = match self {
             Self::UnknownTrade(_)
             | Self::UnknownStock(_)
+            | Self::UnknownFund(_)
             | Self::UnknownCriterion(_)
             | Self::UnknownCorporateEvent(_)
             | Self::UnknownProvider
@@ -2236,6 +2241,105 @@ mod tests {
         assert_eq!(other["payouts_known"], json!(true));
 
         let unknown = Request::get("/api/companies/XXXX3").body(Body::empty()).unwrap();
+        assert_eq!(send(&router, unknown).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn tells_all_about_a_fund(pool: PgPool) {
+        let router = router(pool.clone()).await.unwrap();
+        for (ticker, name) in [("AAAA11", "FII TIJOLO"), ("BBBB11", "FII PAPEL")] {
+            let id = asset(&pool, ticker, name).await;
+            sqlx::query("update asset set class = 'fii' where id = $1")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "insert into quote (asset_id, quoted_on, close, volume)
+                values ($1, '2024-12-30', 100, null), ($1, current_date - 2, 50, 2000)",
+            )
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // each unit became two after the last reports
+        sqlx::raw_sql(
+            r#"insert into corporate_event (asset_id, kind, ex_date, numerator, denominator)
+            select id, 'split', current_date - 3, 2, 1 from asset where ticker = 'AAAA11';
+            insert into payout (asset_id, kind, record_date, pay_date, per_unit)
+            select id, 'fii_income', current_date - 40, current_date - 30, 1
+            from asset where ticker = 'AAAA11';
+            insert into issuer (code, checked_at, has_old_payouts) values ('AAAA', now(), true);
+            insert into fund (code, cnpj, segment, reported_on, assets) values
+                ('AAAA', '1', 'Logística', '2026-09-30', '{"buildings": 90, "certificates": 10,
+                    "funds": 0, "letters": 0, "cash": 5, "others": 0}'),
+                ('BBBB', '2', null, '2026-09-30', '{"buildings": 0, "certificates": 80,
+                    "funds": 20, "letters": 0, "cash": 5, "others": 0}');
+            insert into fund_month
+            select code, date_trunc('month', current_date) - interval '2 months', 1000, 10, 100, 7
+            from fund;
+            insert into fund_quarter (code, ends_on, buildings, deals) values
+                ('AAAA', '2026-06-30', '[{"name": "Galpão", "address": "", "state": "SP",
+                    "area": 100, "vacancy": 0.9, "share": 1, "tenants": []}]', '[]'),
+                ('AAAA', '2026-09-30', '[{"name": "Galpão", "address": "", "state": "SP",
+                    "area": 100, "vacancy": 0.1, "share": 1, "tenants": []}]', '[]');
+            insert into fund_report values (1, 'AAAA', '2026-06-01', now(), 10, 12),
+                (2, 'AAAA', '2026-09-01', now(), 10.4, null), (3, 'AAAA', '2026-08-01', now(), null, null);
+            insert into certificate (cetip, issuer_cnpj, issue, series, details)
+            select cetip, '9', '3', '1', jsonb_build_object('cetip', cetip, 'issuer_cnpj', '9',
+                'issuer', 'OPEA', 'issue', '3', 'series', '1', 'class', 'Sênior',
+                'rate', '{"index": "cdi", "spread": 2}'::jsonb, 'matures_on', '2030-01-15',
+                'backing', 'lease', 'rating', null, 'duration', 2, 'overdue', 0,
+                'reported_on', '2026-10-01')
+            from (values ('26B1'), (null)) codes (cetip);
+            insert into fund_quarter (code, ends_on, buildings, deals, papers)
+            select 'BBBB', '2026-09-30', '[]', '[]', jsonb_agg(jsonb_build_object(
+                'kind', kind, 'issuer', 'OPEA', 'issuer_cnpj', '9', 'issue', issue,
+                'series', series, 'cetip', cetip, 'name', '', 'matures_on', null, 'value', value))
+            from (values
+                ('certificate', '', '', '26B1', 30),
+                ('certificate', '', '', '26B1', 20),
+                ('certificate', '3', '1', null, 15),
+                ('certificate', '', '', null, 8),
+                ('certificate', '', '', null, 7),
+                ('fund', '', '', null, 20)
+            ) papers (kind, issue, series, cetip, value)"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let brick = fetch(&router, "/api/funds/aaaa11").await;
+        assert_eq!(brick["about"]["kind"], json!("brick"));
+        assert_eq!(brick["liquidity"], json!(2000.0));
+        assert_eq!(brick["payouts_since"], json!("1990-01-01"));
+        // told before the split
+        assert_eq!(brick["payouts"][0]["per_unit"], json!(0.5));
+        assert_eq!(brick["months"][0]["units"], json!(20.0));
+        assert_eq!(brick["months"][0]["book_per_unit"], json!(50.0));
+        // only the one that agrees with the manager
+        assert_eq!(brick["quarters"][0]["buildings"][0]["vacancy"], Value::Null);
+        assert_eq!(brick["quarters"][1]["buildings"][0]["vacancy"], json!(0.1));
+        assert_eq!(brick["vacancies"].as_array().unwrap().len(), 2);
+        let peers = brick["peers"].as_array().unwrap();
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0]["price_to_book"], json!(1.0));
+
+        let paper = fetch(&router, "/api/funds/BBBB11").await;
+        assert_eq!(paper["about"]["kind"], json!("paper"));
+        assert_eq!(paper["payouts_since"], Value::Null);
+        assert_eq!(paper["peers"][0]["dividend_yield"], Value::Null);
+        let papers = paper["papers"].as_array().unwrap();
+        let values: Vec<_> = papers.iter().map(|paper| paper["value"].as_f64().unwrap()).collect();
+        assert_eq!(values, [50.0, 20.0, 15.0, 8.0, 7.0]);
+        assert_eq!(papers[0]["certificate"]["class"], json!("Sênior"));
+        assert_eq!(papers[0]["matures_on"], json!("2030-01-15"));
+        assert_eq!(papers[1]["certificate"], Value::Null);
+        assert_eq!(papers[2]["certificate"]["rate"]["spread"], json!(2.0));
+        assert_eq!(papers[3]["certificate"], Value::Null);
+
+        let unknown = Request::get("/api/funds/XXXX11").body(Body::empty()).unwrap();
         assert_eq!(send(&router, unknown).await.0, StatusCode::NOT_FOUND);
     }
 

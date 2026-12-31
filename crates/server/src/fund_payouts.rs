@@ -3,12 +3,17 @@ use crate::{
     history::{self, DownloadError},
 };
 use carcara_importers::fund_notices::{self, Notice};
+use futures_util::{StreamExt, future, stream};
 use reqwest::Client;
 use sqlx::PgPool;
-use std::{collections::BTreeSet, path::Path, time::Duration};
+use std::{
+    collections::BTreeSet,
+    path::Path,
+    time::{Duration, Instant},
+};
 use tokio::time;
 
-/// a fund that has been traded and still lacks its old payouts, with every ticker it had
+/// a fund that still lacks its old payouts, with every ticker it had
 #[derive(sqlx::FromRow)]
 struct Fund {
     asset_id: i64,
@@ -42,9 +47,13 @@ const SITE: &str = "https://fnet.bmfbovespa.com.br/fnet/publico";
 const NOTICES: &str = "idCategoriaDocumento=14&idTipoDocumento=41&idEspecieDocumento=0";
 const PAGE_SIZE: usize = 100;
 const PAUSE: Duration = Duration::from_millis(250);
+/// each fund takes about a minute, and what is left waits for the next update
+const TIME: Duration = Duration::from_secs(10 * 60);
+/// how many funds are asked about at the same time
+const AT_ONCE: usize = 3;
 
-/// stores what the traded funds have paid since their first notices, once for each fund,
-/// as B3 only tells the last 12 months along with everything else
+/// stores what the funds have paid since their first notices, once for each fund and the ones that
+/// the users trade first, as B3 only tells the last 12 months along with everything else
 pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
     let funds: Vec<Fund> = sqlx::query_as(
         "select asset.id as asset_id, ticker,
@@ -53,8 +62,13 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
             ) as tickers
         from asset
         join issuer on code = left(ticker, 4) and not has_old_payouts
-        where class = 'fii' and id in (select asset_id from trade)
-        order by ticker",
+        left join lateral (
+            select sum(volume) as volume from quote
+            where asset_id = asset.id and quoted_on > current_date - 30
+        ) traded on true
+        where user_id is null and class = 'fii'
+            and (id in (select asset_id from trade) or volume > 0)
+        order by id not in (select asset_id from trade), volume desc nulls last, ticker",
     )
     .fetch_all(pool)
     .await?;
@@ -64,12 +78,20 @@ pub async fn update(pool: &PgPool, directory: &Path) -> Result<(), Error> {
 
     let client = history::client();
     let owners = cvm::fund_owners(&client, directory).await?;
+    let started = Instant::now();
     let mut unchecked = 0;
-    for fund in funds {
-        match fund.check(pool, &client, &owners).await {
-            Ok(added) => println!("{}: {added} old payouts added", fund.ticker),
+    let mut checks = stream::iter(funds)
+        .take_while(|_| future::ready(started.elapsed() < TIME))
+        .map(|fund| {
+            let (client, owners) = (&client, &owners);
+            async move { (fund.check(pool, client, owners).await, fund.ticker) }
+        })
+        .buffer_unordered(AT_ONCE);
+    while let Some((checked, ticker)) = checks.next().await {
+        match checked {
+            Ok(added) => println!("{ticker}: {added} old payouts added"),
             Err(error) => {
-                eprintln!("{}: {error}, skipped", fund.ticker);
+                eprintln!("{ticker}: {error}, skipped");
                 unchecked += 1;
             },
         }
