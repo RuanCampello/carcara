@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { columnKeys, columns, models, type ColumnKey, type Row } from "./columns";
+import { columnKeys, columns, models, type Column, type ColumnKey } from "./columns";
 
 /** the columns that are always there can be ordered by too */
 export type SortKey = "name" | "value" | "distance" | "share" | "ideal" | ColumnKey;
@@ -40,14 +40,13 @@ export function nextSort(sort: Sort, key: SortKey): Sort {
 export function ordered<Part extends Orderable>(
   parts: Part[],
   { key, descending }: Sort,
-  rowsOf: (part: Part) => Row[] | Row,
+  columnOf: (part: Part, column: Column) => number | null | undefined,
 ) {
   const valueOf = (part: Part) => {
     if (key === "value" || key === "share" || key === "ideal") return part[key];
     if (key === "distance") return part.ideal === null ? null : part.share - part.ideal;
     if (key === "name") return null;
-    const rows = rowsOf(part);
-    return Array.isArray(rows) ? (columns[key].ofMany?.(rows) ?? null) : columns[key].valueOf(rows);
+    return columnOf(part, columns[key]) ?? null;
   };
   const direction = descending ? -1 : 1;
 

@@ -11,13 +11,17 @@ import { Checkbox } from "@/components/checkbox";
 import { Money } from "@/components/money";
 import { Popup, usePopup } from "@/components/popup";
 import { Select } from "@/components/select";
-import type { AssetClass, Figures } from "@/features/positions/api";
-import type { Portfolio, Subclass } from "@/features/positions/portfolio";
+import type { AssetClass, Figures, Past } from "@/features/positions/api";
+import {
+  categories as allCategories,
+  type Portfolio,
+  type Subclass,
+} from "@/features/positions/portfolio";
 import { ScoreBar } from "@/features/scores/score-bar";
 import { formatReais, formatShare } from "@/lib/format";
 import { appearsAfter } from "@/lib/sliding-rows";
 import { ColumnPicker } from "./column-picker";
-import { columns, type ColumnKey, type Row } from "./columns";
+import { columns, type ColumnKey, type Group, type Row } from "./columns";
 import { nextSort, ordered, useView, type Sort, type SortKey } from "./view";
 
 /** for a bar that grows on load and moves to its new width when the data changes */
@@ -41,10 +45,12 @@ const TOOL =
 export function PositionsTable({
   portfolio,
   figures,
+  past,
   onDetail,
 }: {
   portfolio: Portfolio;
   figures: Figures[];
+  past: Past;
   onDetail: (id: number) => void;
 }) {
   const [view, change] = useView();
@@ -64,6 +70,16 @@ export function PositionsTable({
       figures: known.get(position.id),
     }));
 
+  const groupOf = (subclasses: Subclass[], classes: AssetClass[]): Group => ({
+    rows: subclasses.filter((one) => shown.includes(one)).flatMap(rowsOf),
+    classes: classes.filter((one) => !hidden.includes(one)),
+    past,
+  });
+  const classesOf = (label: string) =>
+    allCategories
+      .filter((category) => category.label === label)
+      .flatMap(({ subclasses }) => subclasses.map(([assetClass]) => assetClass));
+
   const classes = portfolio.categories.flatMap(({ subclasses }) => subclasses);
   const shown = classes.filter((subclass) => !hidden.includes(subclass.class));
   const rows = shown.flatMap(rowsOf);
@@ -71,12 +87,12 @@ export function PositionsTable({
     ordered(
       rows.map((row) => ({ ...row.position, row })),
       sort,
-      ({ row }) => row,
+      ({ row }, column) => column.valueOf(row),
     ).map(({ row }) => row);
   const categories = ordered(
     portfolio.categories.filter(({ subclasses }) => subclasses.some((one) => shown.includes(one))),
     sort,
-    ({ subclasses }) => subclasses.filter((one) => shown.includes(one)).flatMap(rowsOf),
+    ({ label, subclasses }, column) => column.ofMany?.(groupOf(subclasses, classesOf(label))),
   );
   const largest = {
     category: largestShare(categories),
@@ -168,7 +184,7 @@ export function PositionsTable({
               const subclasses = ordered(
                 category.subclasses.filter((one) => shown.includes(one)),
                 sort,
-                rowsOf,
+                (one, column) => column.ofMany?.(groupOf([one], [one.class])),
               );
               return (
                 <div key={category.label} role="rowgroup">
@@ -187,7 +203,7 @@ export function PositionsTable({
                       {category.label}
                     </GroupName>
                     <Balance {...category} scale={largest.category} />
-                    <Together chosen={chosen} rows={subclasses.flatMap(rowsOf)} />
+                    <Together chosen={chosen} group={groupOf(subclasses, classesOf(category.label))} />
                   </div>
                   <Collapsible open={open}>
                     {subclasses.map((subclass) => {
@@ -213,7 +229,7 @@ export function PositionsTable({
                                 {subclass.label}
                               </GroupName>
                               <Balance {...subclass} scale={largest.subclass} />
-                              <Together chosen={chosen} rows={rows} />
+                              <Together chosen={chosen} group={groupOf([subclass], [subclass.class])} />
                             </div>
                           )}
                           <Collapsible open={open}>{inOrder(rows).map(line)}</Collapsible>
@@ -236,7 +252,8 @@ export function PositionsTable({
             <span role="cell" className="font-normal text-secondary">
               {total.ideal === null ? "–" : formatShare(total.ideal)}
             </span>
-            <Together chosen={chosen} rows={rows} />
+            {/* with the classes that nothing is held of anymore, like the return of the dashboard */}
+            <Together chosen={chosen} group={groupOf(shown, Object.keys(past.classes) as AssetClass[])} />
           </div>
         </div>
       </div>
@@ -433,20 +450,27 @@ function PositionRow({
 }
 
 /** the chosen columns of several positions together */
-function Together({ chosen, rows }: { chosen: ColumnKey[]; rows: Row[] }) {
+function Together({ chosen, group }: { chosen: ColumnKey[]; group: Group }) {
   return chosen.map((key) => {
-    const { ofMany } = columns[key];
-    return ofMany ? <Cell key={key} name={key} value={ofMany(rows)} /> : <span key={key} role="cell" />;
+    const { ofMany, partial, valueOf } = columns[key];
+    if (!ofMany) return <span key={key} role="cell" />;
+    const value = ofMany(group);
+    const known = group.rows.filter((row) => valueOf(row) !== null).length;
+    const all = group.rows.length;
+    const hint = partial && value !== null && known < all ? `De ${known} dos ${all} ativos` : undefined;
+    return <Cell key={key} name={key} value={value} hint={hint} />;
   });
 }
 
 function Cell({
   name,
   value,
+  hint,
   children,
 }: {
   name: ColumnKey;
   value: number | null;
+  hint?: string;
   /** drawn instead of the value */
   children?: ReactNode;
 }) {
@@ -454,7 +478,9 @@ function Cell({
 
   return (
     <span role="cell" data-empty={value === null || undefined} className="data-empty:text-secondary">
-      {value === null ? "–" : children || (mask ? <Money mask={mask}>{format(value)}</Money> : format(value))}
+      <span data-tip={hint}>
+        {value === null ? "–" : children || (mask ? <Money mask={mask}>{format(value)}</Money> : format(value))}
+      </span>
     </span>
   );
 }

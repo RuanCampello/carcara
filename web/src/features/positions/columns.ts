@@ -1,3 +1,5 @@
+import { sharpeOf, volatilityOf } from "@/features/analysis/risk";
+import { internalReturn } from "@/features/dashboard/returns";
 import type { IndicatorKey } from "@/features/stocks/api";
 import { describe, formatIndicator } from "@/features/stocks/indicators";
 import {
@@ -8,12 +10,16 @@ import {
   formatQuantity,
   formatReais,
 } from "@/lib/format";
-import type { AssetClass, Figures } from "./api";
+import type { AssetClass, Figures, Past } from "./api";
 import { daysToCash, formatLiquidity } from "./liquidity";
+import { daysOf, lastYear } from "./past";
 import type { Position } from "./portfolio";
 
 /** a position with everything that a column may show about it */
 export type Row = { position: Position; class: AssetClass; colour: string; figures?: Figures };
+
+/** several positions together, and the past of their classes */
+export type Group = { rows: Row[]; classes: AssetClass[]; past: Past };
 
 export type Column = {
   label: string;
@@ -27,7 +33,9 @@ export type Column = {
   /** the least it takes, when its heading is shorter than what is under it */
   width?: number;
   /** the same for several positions together, when that means something */
-  ofMany?: (rows: Row[]) => number | null;
+  ofMany?: (group: Group) => number | null;
+  /** whether `ofMany` leaves out the positions without a value */
+  partial?: true;
 };
 
 export const columnGroups = ["Posição", "Rentabilidade e risco", "Proventos", "Fundamentos"] as const;
@@ -36,7 +44,7 @@ const REAIS = "R$\u00a0••••";
 
 const amount = (valueOf: Column["valueOf"]) => ({
   valueOf,
-  ofMany: (rows: Row[]) => sumOf(rows, valueOf),
+  ofMany: ({ rows }: Group) => sumOf(rows, valueOf),
   format: formatReais,
   mask: REAIS,
   width: 112,
@@ -50,6 +58,14 @@ const yieldOver = (priceOf: (position: Position) => number | null) => (row: Row)
   const price = priceOf(row.position);
   const paid = row.figures?.paid_per_unit;
   return price && paid ? paid / price : null;
+};
+
+/** the same for many, over the sum of what they are worth or cost */
+const yieldOfMany = (amountOf: (position: Position) => number) => ({ rows }: Group) => {
+  const units = rows.filter(({ position, figures }) => figures && position.hasPrice && position.quantity);
+  const paid = sumOf(units, ({ position, figures }) => position.quantity! * figures!.paid_per_unit);
+  const amount = sumOf(units, ({ position }) => amountOf(position));
+  return paid && amount ? paid / amount : null;
 };
 
 /** turns the days since 1970 back into a date */
@@ -76,6 +92,33 @@ const indicatorKeys = [
   "revenue_growth",
   "profit_growth",
 ] as const satisfies IndicatorKey[];
+
+/**
+ * of many companies as if they were a single one, which takes dividing what is held by each
+ * multiple: an average of the multiples would let a tiny profit weigh more than all the others
+ */
+const indicatorsOfMany: Partial<Record<IndicatorKey, Column["ofMany"]>> = {
+  ...Object.fromEntries(
+    (
+      [
+        "price_to_earnings",
+        "price_to_growth",
+        "price_to_growth_and_yield",
+        "price_to_book",
+        "price_to_sales",
+      ] as const
+    ).map((key) => [
+      key,
+      ({ rows }: Group) => {
+        const known = knownOf(rows, [key]);
+        const earned = known && sumOf(known, behind(key));
+        return earned ? sumOf(known, ({ position }) => position.value)! / earned : null;
+      },
+    ]),
+  ),
+  return_on_equity: profitOver("price_to_book"),
+  net_margin: profitOver("price_to_sales"),
+};
 
 const own = {
   quantity: {
@@ -146,6 +189,10 @@ const own = {
     group: "Rentabilidade e risco",
     hint: "Quanto o ativo rendeu desde a sua primeira compra, com proventos, sem contar quando e quanto você aportou",
     valueOf: figure((figures) => figures.time_weighted),
+    ofMany: ({ past, classes }) => {
+      const last = daysOf(past, classes).at(-1);
+      return last ? last.growth - 1 : null;
+    },
     format: formatExactChange,
   },
   money_weighted: {
@@ -153,20 +200,31 @@ const own = {
     group: "Rentabilidade e risco",
     hint: "Quanto o seu dinheiro rendeu desde a primeira compra, com proventos, contando quando e quanto você aportou",
     valueOf: figure((figures) => figures.money_weighted),
+    ofMany: ({ past, classes }) => {
+      const days = daysOf(past, classes);
+      return days.length > 0 ? internalReturn(days) : null;
+    },
     format: formatExactChange,
   },
   sharpe: {
     label: "Sharpe",
     group: "Rentabilidade e risco",
-    hint: "Quanto rendeu acima do CDI para cada ponto de volatilidade, em 12 meses",
+    hint: "Quanto rendeu acima do CDI para cada ponto de volatilidade, em 12 meses. Nas classes, só conta desde a sua primeira compra",
     valueOf: figure((figures) => figures.sharpe),
+    ofMany: ({ rows, past, classes }) => {
+      if (!swings(rows)) return null;
+      const days = lastYear(daysOf(past, classes));
+      return sharpeOf(days.map(({ growth }) => growth), days.map(({ cdi }) => cdi));
+    },
     format: formatFactor,
   },
   volatility: {
     label: "Volatilidade",
     group: "Rentabilidade e risco",
-    hint: "Quanto o preço oscila em um ano, pelos últimos 12 meses",
+    hint: "Quanto o preço oscila em um ano, pelos últimos 12 meses. Nas classes, só conta desde a sua primeira compra",
     valueOf: figure((figures) => figures.volatility),
+    ofMany: ({ rows, past, classes }) =>
+      swings(rows) ? volatilityOf(lastYear(daysOf(past, classes)).map(({ growth }) => growth)) : null,
     format: formatExactShare,
   },
   dividend_yield: {
@@ -174,6 +232,7 @@ const own = {
     group: "Proventos",
     hint: "Proventos de 12 meses sobre o preço atual",
     valueOf: yieldOver(({ lastPrice }) => lastPrice),
+    ofMany: yieldOfMany(({ value }) => value),
     format: formatExactShare,
   },
   yield_on_cost: {
@@ -181,6 +240,7 @@ const own = {
     group: "Proventos",
     hint: "Proventos de 12 meses sobre o seu preço médio",
     valueOf: yieldOver(({ averagePrice }) => averagePrice),
+    ofMany: yieldOfMany(({ cost }) => cost),
     format: formatExactShare,
   },
   received_lately: {
@@ -210,6 +270,8 @@ export const columns = {
         group: "Fundamentos",
         hint: describe(key).hint,
         valueOf: ({ figures }) => figures?.indicators?.[key] ?? null,
+        ofMany: indicatorsOfMany[key],
+        partial: true,
         format: (value) => formatIndicator(key, value),
       },
     ]),
@@ -243,11 +305,37 @@ export const models: { label: string; keys: ColumnKey[] }[] = [
 ];
 
 /** the gain over the cost of what has a price */
-function changeOf(rows: Row[]) {
+function changeOf({ rows }: Group) {
   const priced = rows.filter(({ position }) => position.hasPrice);
   const cost = sumOf(priced, ({ position }) => position.cost);
   const value = sumOf(priced, ({ position }) => position.value);
   return cost && value !== null ? value / cost - 1 : null;
+}
+
+/** what only accrues a rate has no risk to tell, and dividing by so little gives absurd numbers */
+function swings(rows: Row[]) {
+  return rows.some(({ figures }) => figures && figures.volatility !== null);
+}
+
+/** how much of what is held stands behind a multiple, such as its part of the profit */
+function behind(key: IndicatorKey) {
+  return ({ position, figures }: Row) => position.value / figures!.indicators![key]!;
+}
+
+/** the positions with all of these, or null when they are less than half of what is held */
+function knownOf(rows: Row[], keys: IndicatorKey[]) {
+  const known = rows.filter(({ figures }) => keys.every((key) => figures?.indicators?.[key]));
+  const worth = (rows: Row[]) => sumOf(rows, ({ position }) => position.value) ?? 0;
+  return known.length > 0 && worth(known) * 2 >= worth(rows) ? known : null;
+}
+
+/** the profit over what else can be told from a multiple, such as the equity from the P/VP */
+function profitOver(key: IndicatorKey) {
+  return ({ rows }: Group) => {
+    const known = knownOf(rows, ["price_to_earnings", key]);
+    const whole = known && sumOf(known, behind(key));
+    return whole ? sumOf(known, behind("price_to_earnings"))! / whole : null;
+  };
 }
 
 function sumOf(rows: Row[], valueOf: Column["valueOf"]) {

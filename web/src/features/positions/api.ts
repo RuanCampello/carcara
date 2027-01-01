@@ -70,7 +70,16 @@ export type Figures = {
   indicators: Indicators | null;
 };
 
-export async function fetchFigures(signal: AbortSignal): Promise<Figures[]> {
+/** each class on each business day since the first trade, with what was sold since */
+export type Past = {
+  dates: string[];
+  cdi: number[];
+  classes: Partial<Record<AssetClass, { value: number; bought: number; received: number }[]>>;
+};
+
+export async function fetchFigures(
+  signal: AbortSignal,
+): Promise<{ assets: Figures[]; past: Past }> {
   const response = await fetch("/api/positions/figures", { signal });
   if (!response.ok) throw new Error(`GET /api/positions/figures answered ${response.status}`);
   return response.json();

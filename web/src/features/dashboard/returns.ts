@@ -9,7 +9,7 @@ const MOST_GROWTH = 1e6;
 export type Period = { last: Snapshot; change: number; cdi: number };
 
 /** the day whose close a span of months grew from, or -1 when the history is shorter than that */
-export function startOf(history: Snapshot[], months: number) {
+export function startOf(history: Pick<Snapshot, "on">[], months: number) {
   const start = monthsBefore(history[history.length - 1].on, months);
   return history.findLastIndex(({ on }) => on <= start);
 }

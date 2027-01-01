@@ -44,7 +44,8 @@ export function Component() {
           {portfolio.value > 0 && <AllocationLayers portfolio={portfolio} />}
           <PositionsTable
             portfolio={portfolio}
-            figures={figures}
+            figures={figures.assets}
+            past={figures.past}
             onDetail={(id) => {
               setDetailed(id);
               setOpen(true);

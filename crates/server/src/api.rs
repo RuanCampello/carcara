@@ -500,6 +500,12 @@ mod tests {
         let router = router(pool.clone()).await.unwrap();
         let itsa4 = asset(&pool, "ITSA4", "ITAUSA").await;
         let wege3 = asset(&pool, "WEGE3", "WEG").await;
+        let bova11: i64 = sqlx::query_scalar(
+            "insert into asset (class, ticker, name) values ('etf', 'BOVA11', 'ISHARES') returning id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         sqlx::query(
             "insert into quote values ($1, '2026-01-05', 10), ($1, '2026-01-06', 12),
                 ($1, '2026-01-07', 9), ($2, '2026-01-07', 50)",
@@ -542,7 +548,8 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let figures = fetch(&router, "/api/positions/figures").await;
+        let told = fetch(&router, "/api/positions/figures").await;
+        let figures = &told["assets"];
         assert_eq!(figures.as_array().unwrap().len(), 2);
         let of =
             |id: i64| figures.as_array().unwrap().iter().find(|one| one["asset_id"] == id).unwrap();
@@ -556,6 +563,19 @@ mod tests {
         assert_eq!(of(wege3)["received"], "3.65");
         assert_eq!(of(wege3)["received_lately"], "3.65");
         assert_eq!(of(wege3)["paid_per_unit"], json!(11.0));
+
+        let etf = json!({ "asset_id": bova11, "side": "buy", "traded_on": "2026-01-07",
+            "quantity": "1", "price": "100" });
+        trade(&router, etf).await;
+        let past = fetch(&router, "/api/positions/figures").await["past"].clone();
+        assert_eq!(past["dates"], json!(["2026-01-05", "2026-01-06", "2026-01-07"]));
+        assert_eq!(past["cdi"].as_array().unwrap().len(), 3);
+        let stocks = &past["classes"]["stock"];
+        assert_eq!(stocks[1], json!({ "value": 280.0, "bought": 160.0, "received": 0.0 }));
+        assert_eq!(stocks[2]["value"], 230.0);
+        let etfs = &past["classes"]["etf"];
+        assert_eq!(etfs[1], json!({ "value": 0.0, "bought": 0.0, "received": 0.0 }));
+        assert_eq!(etfs[2], json!({ "value": 100.0, "bought": 100.0, "received": 0.0 }));
     }
 
     #[sqlx::test(migrations = "../../migrations")]

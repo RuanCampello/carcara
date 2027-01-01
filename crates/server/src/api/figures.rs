@@ -2,7 +2,8 @@ use super::{
     Api, Error, Result,
     companies::{self, Shown},
     details::{self, Lately},
-    history, income, trades,
+    history::{self, Past, Returned},
+    income, trades,
 };
 use crate::history::today;
 use axum::Json;
@@ -14,6 +15,13 @@ use chrono::{Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use std::collections::BTreeMap;
+
+/// what the table of positions can tell, besides what things are worth
+#[derive(Serialize)]
+pub struct Told {
+    assets: Vec<Figures>,
+    past: Past,
+}
 
 /// what the table of positions can tell about an asset, besides what it is worth
 #[derive(Serialize)]
@@ -48,7 +56,7 @@ struct Held {
 }
 
 /// of each asset the user holds now
-pub async fn list(api: Api) -> Result<Json<Vec<Figures>>> {
+pub async fn list(api: Api) -> Result<Json<Told>> {
     let mut connection = api.db.acquire().await?;
     let today = today();
     let since = today - Months::new(12);
@@ -82,7 +90,7 @@ pub async fn list(api: Api) -> Result<Json<Vec<Figures>>> {
         .collect();
     let mut indicators = companies::indicators(&mut connection, &tickers).await?;
 
-    let returns = history::returns(&mut connection, api.user_id).await?;
+    let (returns, past) = history::returns(&mut connection, api.user_id).await?;
     let mut lately = details::lately(&mut connection, &asset_ids, since, today).await?;
     let mut received: BTreeMap<i64, (Decimal, Decimal)> = BTreeMap::new();
     for income in income::received(&mut connection, api.user_id, &events).await? {
@@ -97,7 +105,7 @@ pub async fn list(api: Api) -> Result<Json<Vec<Figures>>> {
     }
 
     let figures = held.into_iter().map(|held| {
-        let (time_weighted, money_weighted) = returns.get(&held.id).copied().unwrap_or_default();
+        let Returned { by_time, by_money } = returns.get(&held.id).copied().unwrap_or_default();
         let Lately { closes, paid_per_unit } = lately.remove(&held.id).unwrap_or_default();
         let (growth, cdi): (Vec<_>, Vec<_>) =
             closes.iter().map(|close| (close.growth, close.cdi)).unzip();
@@ -109,8 +117,8 @@ pub async fn list(api: Api) -> Result<Json<Vec<Figures>>> {
 
         Figures {
             asset_id: held.id,
-            time_weighted,
-            money_weighted,
+            time_weighted: by_time,
+            money_weighted: by_money,
             volatility: volatility(&growth),
             sharpe: sharpe(&growth, &cdi),
             paid_per_unit,
@@ -123,5 +131,5 @@ pub async fn list(api: Api) -> Result<Json<Vec<Figures>>> {
         }
     });
 
-    Ok(Json(figures.collect()))
+    Ok(Json(Told { assets: figures.collect(), past }))
 }

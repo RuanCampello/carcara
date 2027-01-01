@@ -48,6 +48,30 @@ pub struct Contribution {
     points: f64,
 }
 
+/// what was held of each class on each business day since the first trade, with what was sold since
+#[derive(Serialize, Default)]
+pub struct Past {
+    dates: Vec<NaiveDate>,
+    /// what one real put in on the first day would be at the CDI
+    cdi: Vec<f64>,
+    classes: BTreeMap<String, Vec<ClassDay>>,
+}
+
+#[derive(Serialize, Clone, Copy, Default)]
+struct ClassDay {
+    value: f64,
+    bought: f64,
+    received: f64,
+}
+
+/// what an asset returned since its first trade
+#[derive(Clone, Copy, Default)]
+pub struct Returned {
+    pub by_time: f64,
+    /// `None` when no rate explains what the money became
+    pub by_money: Option<f64>,
+}
+
 /// what the user moved in a day by trading an asset
 #[derive(sqlx::FromRow)]
 struct Moved {
@@ -66,6 +90,11 @@ struct Ledger {
     indices: Indices,
 }
 
+const CDI: Terms = Terms {
+    yields: Yield::Cdi { percent: Decimal::ONE_HUNDRED, spread: Decimal::ZERO },
+    matures_on: NaiveDate::MAX,
+};
+
 /// a snapshot for each business day since the first trade
 pub async fn list(api: Api) -> Result<Json<Vec<Snapshot>>> {
     let mut connection = api.db.acquire().await?;
@@ -77,11 +106,7 @@ pub async fn list(api: Api) -> Result<Json<Vec<Snapshot>>> {
 
     let growth = history::time_weighted(&days);
     let published = indices.cdi.last().map(|point| point.on);
-    let cdi = Terms {
-        yields: Yield::Cdi { percent: Decimal::ONE_HUNDRED, spread: Decimal::ZERO },
-        matures_on: NaiveDate::MAX,
-    }
-    .growth(&dates, &indices);
+    let cdi = CDI.growth(&dates, &indices);
     let ibovespa = benchmark(&mut connection, "ibovespa", &dates).await?;
     let idiv = benchmark(&mut connection, "idiv", &dates).await?;
     let ifix = benchmark(&mut connection, "ifix", &dates).await?;
@@ -158,25 +183,49 @@ pub async fn of_asset(
         .collect())
 }
 
-/// what each asset ever held returned since its first trade, by time and then by money
+/// of each asset ever held, along with the days of their classes
 pub async fn returns(
     connection: &mut PgConnection,
     user_id: i64,
-) -> Result<BTreeMap<i64, (f64, Option<f64>)>> {
+) -> Result<(BTreeMap<i64, Returned>, Past)> {
     let Some(ledger) = Ledger::load(connection, user_id, None).await? else {
-        return Ok(BTreeMap::new());
+        return Ok(Default::default());
     };
 
-    Ok(ledger
+    let classes: Vec<(i64, String)> =
+        sqlx::query_as("select id, class::text from asset where id = any($1)")
+            .bind(ledger.assets.keys().copied().collect::<Vec<_>>())
+            .fetch_all(connection)
+            .await?;
+    let mut past = Past {
+        cdi: CDI.growth(&ledger.dates, &ledger.indices),
+        ..Past::default()
+    };
+    for (asset_id, class) in classes {
+        let days = past
+            .classes
+            .entry(class)
+            .or_insert_with(|| vec![ClassDay::default(); ledger.dates.len()]);
+        for (sum, day) in days.iter_mut().zip(&ledger.assets[&asset_id]) {
+            sum.value += day.value;
+            sum.bought += day.bought;
+            sum.received += day.received;
+        }
+    }
+
+    let returns = ledger
         .assets
         .iter()
         .map(|(asset_id, days)| {
             let first = days.iter().position(|day| day.bought > 0.0).unwrap_or(0);
             let (dates, days) = (&ledger.dates[first..], &days[first..]);
             let by_time = history::time_weighted(days).last().map_or(0.0, |growth| growth - 1.0);
-            (*asset_id, (by_time, history::money_weighted(dates, days)))
+            (*asset_id, Returned { by_time, by_money: history::money_weighted(dates, days) })
         })
-        .collect())
+        .collect();
+    past.dates = ledger.dates;
+
+    Ok((returns, past))
 }
 
 /// what one real put in an index on the first day became by each of them
