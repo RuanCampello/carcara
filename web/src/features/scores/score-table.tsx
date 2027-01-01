@@ -6,6 +6,10 @@ import { appearsAfter } from "@/lib/sliding-rows";
 import type { Criterion, Scores } from "./api";
 import { ScoreBar } from "./score-bar";
 
+/** stays in place while the criteria scroll under it */
+const pinned =
+  "sticky left-0 z-1 bg-card pr-4 text-left group-data-scrolled/table:shadow-[1px_0_0_var(--border-default)]";
+
 export function ScoreTable({
   subclass,
   criteria,
@@ -30,11 +34,16 @@ export function ScoreTable({
   return (
     <section className="min-w-0 flex-1 rounded-10 border border-default bg-card p-5">
       <h2 className="text-section">{subclass.label} por critério</h2>
-      <div className="overflow-x-auto pt-3">
+      <div
+        onScroll={({ currentTarget }) =>
+          currentTarget.toggleAttribute("data-scrolled", currentTarget.scrollLeft > 0)
+        }
+        className="group/table overflow-x-auto pt-3 scheme-dark"
+      >
         <table className="w-full border-separate border-spacing-0 whitespace-nowrap tabular-nums">
           <thead className="text-caption text-secondary">
             <tr className="h-9 *:border-b *:border-default">
-              <th className="pr-4 text-left font-normal">Ativo</th>
+              <th className={`${pinned} font-normal`}>Ativo</th>
               {criteria.map(({ id, label }, index) => (
                 <th key={id} data-tip={label} className="w-8 font-normal">
                   {index + 1}
@@ -51,7 +60,10 @@ export function ScoreTable({
                 style={appearsAfter(index)}
                 className="h-10 not-last:*:border-b *:border-default motion-safe:animate-unfold motion-safe:[animation-delay:var(--delay)]"
               >
-                <th data-tip={position.name} className="max-w-52 truncate pr-4 text-left font-semibold">
+                <th
+                  data-tip={position.name}
+                  className={`${pinned} max-w-52 truncate font-semibold`}
+                >
                   {position.label}
                 </th>
                 {criteria.map(({ id, label }) => {
