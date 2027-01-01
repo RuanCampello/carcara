@@ -56,7 +56,7 @@ export type FundSimulation = {
 /** what an amount put in the stock years ago, and some more every month, would be now, next to other places it could have gone */
 export function Simulator({ stock, fund }: { stock: Simulated; fund?: FundSimulation }) {
   const [text, setText] = useState("10.000,00");
-  const [monthlyText, setMonthlyText] = useState(fund ? "500,00" : "0,00");
+  const [monthlyText, setMonthlyText] = useState("0,00");
   const [span, setSpan] = useState<Span>(fund ? "5" : "10");
   const [reinvests, setReinvests] = useState(true);
   const [sellsRights, setSellsRights] = useState(true);
